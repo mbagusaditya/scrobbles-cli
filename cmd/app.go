@@ -27,6 +27,7 @@ type App struct {
 	resolverSvc *service.ResolverService
 	statsSvc    *service.StatsService
 	topSvc      *service.TopService
+	wrappedSvc  *service.WrappedService
 }
 
 func NewApp() *App {
@@ -296,6 +297,36 @@ func (a *App) TopService() (*service.TopService, error) {
 	repo := repository.NewTopRepository(database)
 	a.topSvc = service.NewTopService(repo, aliasSvc)
 	return a.topSvc, nil
+}
+
+func (a *App) WrappedService() (*service.WrappedService, error) {
+	if a.wrappedSvc != nil {
+		return a.wrappedSvc, nil
+	}
+
+	database, err := a.DB()
+	if err != nil {
+		return nil, err
+	}
+
+	statsSvc, err := a.StatsService()
+	if err != nil {
+		return nil, err
+	}
+
+	topSvc, err := a.TopService()
+	if err != nil {
+		return nil, err
+	}
+
+	aliasSvc, err := a.AliasService()
+	if err != nil {
+		return nil, err
+	}
+
+	statsRepo := repository.NewStatsRepository(database)
+	a.wrappedSvc = service.NewWrappedService(statsRepo, statsSvc, topSvc, aliasSvc)
+	return a.wrappedSvc, nil
 }
 
 // Close menutup seluruh koneksi database (lokal maupun remote) yang sempat dibuka.
