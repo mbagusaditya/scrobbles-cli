@@ -1,8 +1,8 @@
 # scrobbles-cli
 
 A fast, modular command-line tool written in Go to sync, normalize,
-enrich, and analyze your Last.fm listening history in your own Turso
-(libSQL) or SQLite database.
+enrich, and analyze your Last.fm listening history using a local
+SQLite database with optional Turso Cloud replication.
 
 ## Features
 
@@ -17,40 +17,81 @@ enrich, and analyze your Last.fm listening history in your own Turso
   transactional batches and enriches tracks with actual durations
   (`duration_ms`) from Last.fm.
 - **Comprehensive Listening Analytics (`stats`, `top`, `latest`,
-  `list`, `info`):**
+  `list`, `info`, `history`):**
     - Total listening time (using actual track durations with
       automatic fallback), active days, daily averages, peak listening
       day/hour, and repeat ratio.
     - Top tracks, artists, and albums over any date window.
     - Combined global Last.fm metadata (tags, listeners, wiki summary)
       paired with personal listening history and library share ratio.
+- **Local-First SQLite Database:** All daily commands operate entirely
+  on a local SQLite database using `modernc.org/sqlite` in WAL mode.
+  Database tables and indexes are initialized automatically without
+  requiring manual migrations.
+- **Optional Turso Cloud Replication (`db`):** Explicitly synchronize
+  local SQLite data with Turso Cloud using Incremental Watermark +
+  Scoped Master, transferring new scrobbles and their referenced
+  `artists` and `tracks` entities.
 - **Lazy Resource Initialization:** Commands that do not require
   database access (such as `alias`, `version`, and `help`) run without
-  opening a remote Turso connection.
-
-## Architecture
-
-`scrobbles-cli` follows a layered Repository Pattern with lazy
-dependency injection:
-
-```text
-cmd/ (Cobra CLI + Lazy App Container)
- └──► internal/service/ (Business logic, alias merging, Last.fm API orchestration)
-       └──► internal/repository/ (Unified persistence interfaces & *sql.DB / JSON implementations)
-             └──► Turso (libSQL) / Local SQLite & aliases.json
-```
+  opening a database connection.
 
 ## Installation
 
 ### Build from Source
 
+Make sure you have Go and Git installed on your system.
+
+Clone the repository:
+
 ```bash
 git clone https://github.com/mbagusaditya/scrobbles-cli.git
 cd scrobbles-cli
+```
+
+Run the automated build and installation script:
+
+```bash
+chmod +x build.sh
+./build.sh
+```
+
+The script automatically performs the following steps:
+
+1. **Configuration Setup:** Creates the XDG configuration directory
+   (`~/.config/scrobbles/` or `$XDG_CONFIG_HOME/scrobbles/`).
+   If `config.env` does not already exist, it copies the local `.env`
+   file into the configuration directory.
+2. **Build & Installation:** Retrieves Git metadata (version, commit
+   hash, and build date), compiles the application with optimized
+   linker flags, and installs the binary to `~/.local/bin/scrobbles`.
+3. **PATH Verification:** Checks whether `~/.local/bin` is included
+   in your `$PATH`.
+
+If `~/.local/bin` is not in your `$PATH`, add the following line to
+your shell configuration file (`~/.bashrc` or `~/.zshrc`):
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+Reload your shell configuration or open a new terminal, then verify
+the installation:
+
+```bash
+scrobbles version
+```
+
+### Manual Build
+
+Alternatively, you can build the binary manually without using the
+installation script:
+
+```bash
 go build -o scrobbles .
 ```
 
-Optionally move the binary into your `$PATH`:
+You can then move the binary into your `$PATH`:
 
 ```bash
 mv scrobbles ~/.local/bin/
@@ -58,18 +99,40 @@ mv scrobbles ~/.local/bin/
 
 ## Configuration
 
-Configure your Last.fm credentials and Turso/SQLite database connection
-via environment variables or your configuration file
-(`internal/config`):
+`scrobbles` loads environment variables using the following priority:
+
+1. `.env` file in the current working directory (development/local mode).
+2. Standard XDG configuration file:
+   `$XDG_CONFIG_HOME/scrobbles/config.env`
+   (default: `~/.config/scrobbles/config.env`).
+3. System environment variables.
+
+### Environment Variables
+
+Configure your Last.fm credentials and optional database settings:
 
 ```env
+# Last.fm (Required for synchronization)
 LASTFM_API_KEY=your_lastfm_api_key
 LASTFM_USERNAME=your_lastfm_username
+LASTFM_SHARED_SECRET=
 
-# Turso (libSQL) or local SQLite file URL
-TURSO_DATABASE_URL=libsql://your-database.turso.io
-TURSO_AUTH_TOKEN=your_turso_auth_token
+# Local SQLite Database (Optional)
+LOCAL_DB_PATH=
+
+# Turso Cloud Replication (Optional)
+DATABASE_URL=libsql://your-database-name.turso.io
+DATABASE_AUTH_TOKEN=your_turso_auth_token
 ```
+
+| Variable               | Required      | Description                                                                                    |
+| :--------------------- | :------------ | :--------------------------------------------------------------------------------------------- |
+| `LASTFM_API_KEY`       | Yes           | API key from your Last.fm API account.                                                         |
+| `LASTFM_USERNAME`      | Yes           | Last.fm username whose listening history will be synchronized.                                 |
+| `LASTFM_SHARED_SECRET` | No            | Last.fm shared secret (fallback for signed request endpoints).                                 |
+| `LOCAL_DB_PATH`        | No            | Custom path to the local SQLite database. Defaults to `~/.local/share/scrobbles/scrobbles.db`. |
+| `DATABASE_URL`         | Only for `db` | Turso Cloud connection URL (`libsql://...`). Only validated when executing `scrobbles db`.     |
+| `DATABASE_AUTH_TOKEN`  | Only for `db` | Turso authentication token. Only validated when executing `scrobbles db`.                      |
 
 ## Usage
 
@@ -140,6 +203,59 @@ scrobbles info track "騒混出" --artist "MyGO!!!!!"
 scrobbles info artist "MyGO!!!!!"
 scrobbles info album "迷跡波" --artist "MyGO!!!!!"
 ```
+
+### 6. Browse Listening History
+
+```bash
+# Browse historical listening records
+scrobbles history
+```
+
+## Database Architecture: Local-First & Turso Replication
+
+Starting from **v1.7.0**, `scrobbles-cli` adopts a local-first
+database architecture.
+
+All daily commands (`sync`, `resolve`, `stats`, `top`, `latest`,
+`list`, `info`, and `history`) operate entirely on the local SQLite
+database using `modernc.org/sqlite` in WAL mode.
+
+Database tables and indexes are initialized automatically when a
+command is executed for the first time. No manual migration is required.
+
+Turso Cloud is no longer used as the primary database for daily
+operations. Instead, it serves as an optional remote replication
+target, synchronized explicitly through the `scrobbles db` subcommand.
+
+### Subcommand `scrobbles db`
+
+Database replication uses **Incremental Watermark + Scoped Master**.
+This mechanism transfers only new scrobbles and their referenced
+`artists` and `tracks` entities instead of transferring the entire
+database during every synchronization.
+
+```bash
+# 1. Pull the entire database from Turso into local SQLite
+# Required when initializing a new machine from an existing cloud database
+scrobbles db pull --full
+
+# 2. Pull the latest changes from Turso into local SQLite (incremental)
+scrobbles db pull
+
+# 3. Push new scrobbles and metadata from local SQLite to Turso Cloud (incremental)
+scrobbles db push
+
+# 4. Compare row counts and the latest scrobble timestamps
+# between local SQLite and Turso Cloud
+scrobbles db status
+```
+
+### Available Flags
+
+| Flag                 | Default | Description                                                                                    |
+| :------------------- | :------ | :--------------------------------------------------------------------------------------------- |
+| `--full`             | `false` | Forces a full synchronization from the beginning without applying the last recorded watermark. |
+| `-b`, `--batch-size` | `500`   | Number of rows processed per transaction batch during synchronization (maximum: `5000`).       |
 
 ## License
 
