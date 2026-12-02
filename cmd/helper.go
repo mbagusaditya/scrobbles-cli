@@ -7,8 +7,8 @@ import (
 )
 
 var fullMonthNames = [13]string{
-	"", "Januari", "Februari", "Maret", "April", "Mei", "Juni",
-	"Juli", "Agustus", "September", "Oktober", "November", "Desember",
+	"", "January", "February", "March", "April", "May", "June",
+	"July", "August", "September", "October", "November", "December",
 }
 
 // parseCalendarPeriod mengonversi input angka --year dan --month menjadi rentang waktu kalender utuh.

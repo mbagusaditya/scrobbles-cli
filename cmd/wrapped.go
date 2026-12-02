@@ -17,13 +17,13 @@ var (
 
 var wrappedCmd = &cobra.Command{
 	Use:   "wrapped",
-	Short: "Menampilkan laporan retrospektif musik tahunan atau bulanan",
-	Long: `Menampilkan ringkasan retrospektif mendengarkan musik untuk satu tahun penuh
-atau satu bulan kalender tertentu (menggunakan --year dan --month).
+	Short: "Display annual or monthly retrospective music reports",
+	Long: `Display a retrospective music listening summary for a full year
+or a specific calendar month (using --year and --month).
 
-Contoh:
-  scrobbles wrapped                 # Tahun berjalan
-  scrobbles wrapped --year 2026     # Sepanjang tahun 2026
+Examples:
+  scrobbles wrapped                 # Current year
+  scrobbles wrapped --year 2026     # All of 2026
   scrobbles wrapped --year 2026 --month 02`,
 	RunE: runWrapped,
 }
@@ -31,14 +31,14 @@ Contoh:
 func init() {
 	rootCmd.AddCommand(wrappedCmd)
 
-	wrappedCmd.Flags().IntVar(&wrappedYear, "year", 0, "Tahun kalender retrospektif (default: tahun berjalan)")
-	wrappedCmd.Flags().IntVar(&wrappedMonth, "month", 0, "Bulan kalender spesifik 1-12 (mis. --month 01)")
-	wrappedCmd.Flags().IntVarP(&wrappedLimit, "limit", "n", 5, "Jumlah podium Top Artists/Tracks/Albums (default 5, max 15)")
+	wrappedCmd.Flags().IntVar(&wrappedYear, "year", 0, "Retrospective calendar year (default: current year)")
+	wrappedCmd.Flags().IntVar(&wrappedMonth, "month", 0, "Specific calendar month 1-12 (e.g., --month 01)")
+	wrappedCmd.Flags().IntVarP(&wrappedLimit, "limit", "n", 10, "Number of Top Artists/Tracks/Albums podiums (default 10, max 15)")
 }
 
 func runWrapped(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
-	limit := normalizeLimit(wrappedLimit, 5, 15)
+	limit := normalizeLimit(wrappedLimit, 10, 15)
 
 	fromTime, toTime, periodLabel, isMonthly, err := parseCalendarPeriod(wrappedYear, wrappedMonth)
 	if err != nil {
@@ -63,7 +63,7 @@ func runWrapped(cmd *cobra.Command, args []string) error {
 
 	fmt.Printf("=== Scrobbles Wrapped: %s ===\n\n", report.PeriodLabel)
 	if report.Stats == nil || report.Stats.TotalScrobbles == 0 {
-		fmt.Println("Tidak ada data scrobble pada periode ini.")
+		fmt.Println("No scrobble data for this period.")
 		return nil
 	}
 
@@ -73,24 +73,24 @@ func runWrapped(cmd *cobra.Command, args []string) error {
 
 	// 1. Overview
 	fmt.Println("[ Overview ]")
-	fmt.Printf("  Total Scrobbles : %s putar (%s lagu unik, %s artis, %s album)\n",
+	fmt.Printf("  Total Scrobbles : %s plays (%s unique tracks, %s artists, %s albums)\n",
 		formatNumber(st.TotalScrobbles),
 		formatNumber(st.TotalTracks),
 		formatNumber(st.TotalArtists),
 		formatNumber(st.TotalAlbums),
 	)
-	fmt.Printf("  Listening Time  : %s jam %d menit\n", formatNumber(int(totalHours)), remMinutes)
-	fmt.Printf("  Active Days     : %d / %d hari (rata-rata %.1f scrobble/hari aktif)\n",
+	fmt.Printf("  Listening Time  : %s hours %d minutes\n", formatNumber(int(totalHours)), remMinutes)
+	fmt.Printf("  Active Days     : %d / %d days (average %.1f plays/active day)\n",
 		st.ActiveDays, st.TotalDays, st.AvgPerDay)
 
 	// 2. Highlights & Obsession
 	fmt.Println("\n[ Highlights ]")
 	if report.TopArtistShare.Name != "" {
-		fmt.Printf("  Top Obsession   : %s (%.1f%% dari total putar)\n",
+		fmt.Printf("  Top Obsession   : %s (%.1f%% of total plays)\n",
 			report.TopArtistShare.Name, report.TopArtistShare.SharePct)
 	}
 	if report.SingleDayBinge.Count > 0 {
-		fmt.Printf("  Peak Single-Day : %s - %s (%d putar pada %s)\n",
+		fmt.Printf("  Peak Single-Day : %s - %s (%d plays on %s)\n",
 			report.SingleDayBinge.Artist,
 			report.SingleDayBinge.Title,
 			report.SingleDayBinge.Count,
@@ -98,16 +98,23 @@ func runWrapped(cmd *cobra.Command, args []string) error {
 		)
 	}
 	if st.PeakDayDate != "" {
-		fmt.Printf("  Busiest Day     : %s (%s scrobbles)\n", st.PeakDayDate, formatNumber(st.PeakDayHits))
+		fmt.Printf("  Busiest Day     : %s (%s plays)\n", st.PeakDayDate, formatNumber(st.PeakDayHits))
 	}
 	fmt.Printf("  Prime Hour      : %02d:00 - %02d:59\n", st.PeakHour, st.PeakHour)
+
+	// NEW: Longest streak
+	if report.LongestStreak.Days > 0 {
+		fmt.Printf("  Longest Streak  : %d days starting on %s\n",
+			report.LongestStreak.Days,
+			report.LongestStreak.StartDate)
+	}
 
 	// 3. Top Podiums
 	printWrappedSection(fmt.Sprintf("Top %d Artists", limit), report.TopArtists, true)
 	printWrappedSection(fmt.Sprintf("Top %d Tracks", limit), report.TopTracks, false)
 	printWrappedSection(fmt.Sprintf("Top %d Albums", limit), report.TopAlbums, false)
 
-	// 4. Monthly Breakdown (khusus mode tahunan)
+	// 4. Monthly Breakdown (Yearly mode only)
 	if !report.IsMonthly && len(report.MonthlyTrend) > 0 {
 		fmt.Println("\n[ Monthly Breakdown ]")
 		maxCount := 0

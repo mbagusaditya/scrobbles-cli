@@ -2,20 +2,21 @@ package service
 
 import (
 	"context"
+	"sort"
 	"time"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
 	"github.com/mbagusaditya/scrobbles-cli/internal/repository"
 )
 
-const defaultWrappedLimit = 5
+const defaultWrappedLimit = 10
 
 var shortMonthNames = [13]string{
-	"", "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
-	"Jul", "Agu", "Sep", "Okt", "Nov", "Des",
+	"", "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+	"Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 }
 
-// WrappedService menyusun laporan retrospektif periodik (tahunan atau bulanan).
+// WrappedService compiles periodic retrospective reports (yearly or monthly).
 type WrappedService struct {
 	statsRepo repository.StatsRepository
 	statsSvc  *StatsService
@@ -43,7 +44,7 @@ func (s *WrappedService) Generate(ctx context.Context, filter model.WrappedFilte
 		limit = defaultWrappedLimit
 	}
 
-	// 1. Ambil statistik agregat dasar (total scrobble, durasi aktual, peak day/hour, repeat ratio)
+	// 1. Fetch basic aggregate statistics (total scrobbles, actual duration, peak day/hour, repeat ratio)
 	statsRes, err := s.statsSvc.GetStats(ctx, model.StatsFilter{
 		From: filter.From,
 		To:   filter.To,
@@ -62,7 +63,7 @@ func (s *WrappedService) Generate(ctx context.Context, filter model.WrappedFilte
 		return report, nil
 	}
 
-	// 2. Ambil Top N Artists, Tracks, dan Albums melalui TopService (alias-aware)
+	// 2. Fetch Top N Artists, Tracks, and Albums via TopService (alias-aware)
 	topFilter := model.TopFilter{
 		From:  filter.From,
 		To:    filter.To,
@@ -91,7 +92,7 @@ func (s *WrappedService) Generate(ctx context.Context, filter model.WrappedFilte
 		report.TopArtistShare = report.TopArtists[0]
 	}
 
-	// 3. Single-pass streaming untuk menghitung tren bulanan & rekor single-day binge
+	// 3. Single-pass streaming to calculate monthly trends & single-day binge records
 	var monthCounts [13]int
 	type dayTrackKey struct {
 		date   string
@@ -101,15 +102,20 @@ func (s *WrappedService) Generate(ctx context.Context, filter model.WrappedFilte
 	dayTrackCounts := make(map[dayTrackKey]int)
 	dayTrackDisplay := make(map[dayTrackKey][2]string) // [artist, canonicalTitle]
 
+	dailyCounts := make(map[string]int)
+
 	err = s.statsRepo.StreamScrobbleRows(ctx, filter.From, filter.To, func(row repository.ScrobbleStatRow) error {
 		t := time.Unix(row.PlayedAt, 0).Local()
 		if !filter.IsMonthly {
 			monthCounts[int(t.Month())]++
 		}
 
+		dateStr := t.Format("2006-01-02")
+		dailyCounts[dateStr]++ // count scrobbles per day
+
 		canonicalTitle := s.alias.ResolveTrackTitle(row.RawArtist, row.RawTitle)
 		k := dayTrackKey{
-			date:   t.Format("2006-01-02"),
+			date:   dateStr,
 			artist: normalizeKey(row.RawArtist),
 			title:  normalizeKey(canonicalTitle),
 		}
@@ -123,7 +129,7 @@ func (s *WrappedService) Generate(ctx context.Context, filter model.WrappedFilte
 		return nil, err
 	}
 
-	// Cari single-day binge tertinggi
+	// Find the highest single-day binge
 	var bestBingeKey dayTrackKey
 	var bestBingeCount int
 	for k, c := range dayTrackCounts {
@@ -141,7 +147,7 @@ func (s *WrappedService) Generate(ctx context.Context, filter model.WrappedFilte
 		}
 	}
 
-	// Susun MonthlyTrend (Jan..Des) khusus mode tahunan
+	// Build MonthlyTrend (Jan..Dec) for yearly mode only
 	if !filter.IsMonthly {
 		trend := make([]model.MonthlyBucket, 0, 12)
 		for m := 1; m <= 12; m++ {
@@ -152,6 +158,49 @@ func (s *WrappedService) Generate(ctx context.Context, filter model.WrappedFilte
 			})
 		}
 		report.MonthlyTrend = trend
+	}
+
+	// Compute longest consecutive playing days
+	var bestLen int
+	var bestStart string
+	if len(dailyCounts) > 0 {
+		dates := make([]string, 0, len(dailyCounts))
+		for d := range dailyCounts {
+			dates = append(dates, d)
+		}
+		sort.Strings(dates)
+
+		curLen := 0
+		curStart := ""
+		for _, d := range dates {
+			// Check if the current day is consecutive to the previous day
+			isConsecutive := false
+			if curLen > 0 {
+				prevDay, _ := time.Parse("2006-01-02", curStart)
+				currentDay, _ := time.Parse("2006-01-02", d)
+				duration := currentDay.Sub(prevDay)
+				if duration == 24*time.Hour {
+					isConsecutive = true
+				}
+			}
+
+			if isConsecutive {
+				curLen++
+			} else {
+				curLen = 1
+				curStart = d
+			}
+
+			if curLen > bestLen {
+				bestLen = curLen
+				bestStart = curStart
+			}
+		}
+	}
+
+	report.LongestStreak = model.LongestStreakInfo{
+		Days:      bestLen,
+		StartDate: bestStart,
 	}
 
 	return report, nil
