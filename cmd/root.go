@@ -11,10 +11,10 @@ var app = NewApp()
 
 var rootCmd = &cobra.Command{
 	Use:   "scrobbles",
-	Short: "CLI local-first untuk mengelola riwayat scrobble Last.fm",
-	Long: `scrobbles adalah CLI local-first untuk sinkronisasi, analisis, dan pengelolaan
-riwayat scrobble musik dari Last.fm ke database SQLite lokal dengan dukungan
-sinkronisasi cadangan ke Turso Cloud melalui perintah 'scrobbles db'.`,
+	Short: "Local-first CLI for syncing and analyzing music scrobble history",
+	Long: `scrobbles is a local-first CLI for syncing, analyzing, and managing
+your music scrobble history (ListenBrainz, teal.fm, and Last.fm) in a local
+SQLite database with explicit Turso Cloud backup via 'scrobbles db'.`,
 	PersistentPostRunE: func(cmd *cobra.Command, args []string) error {
 		return app.Close()
 	},

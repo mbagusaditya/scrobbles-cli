@@ -20,10 +20,10 @@ var (
 
 var topCmd = &cobra.Command{
 	Use:   "top [track|artist|album]",
-	Short: "Menampilkan ranking track, artist, atau album yang paling sering diputar",
-	Long: `Menampilkan daftar peringkat trek, artis, atau album teratas berdasarkan jumlah scrobble.
-Mendukung filter waktu preset (--day, --week, --month, --year) maupun custom range (--from dan --to).
-Jika dipanggil tanpa subperintah, default akan menampilkan peringkat track teratas.`,
+	Short: "Display top-played tracks, artists, or albums",
+	Long: `Display ranked lists of your most-played tracks, artists, or albums by scrobble count.
+Supports time presets (--day, --week, --month, --year) and custom date ranges (--from and --to).
+Defaults to displaying top tracks when invoked without a subcommand.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runTop(cmd, "Track")
 	},
@@ -31,7 +31,7 @@ Jika dipanggil tanpa subperintah, default akan menampilkan peringkat track terat
 
 var topTrackCmd = &cobra.Command{
 	Use:   "track",
-	Short: "Menampilkan daftar track lagu teratas",
+	Short: "Display top tracks",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runTop(cmd, "Track")
 	},
@@ -39,7 +39,7 @@ var topTrackCmd = &cobra.Command{
 
 var topArtistCmd = &cobra.Command{
 	Use:   "artist",
-	Short: "Menampilkan daftar artist teratas",
+	Short: "Display top artists",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runTop(cmd, "Artist")
 	},
@@ -47,7 +47,7 @@ var topArtistCmd = &cobra.Command{
 
 var topAlbumCmd = &cobra.Command{
 	Use:   "album",
-	Short: "Menampilkan daftar album teratas",
+	Short: "Display top albums",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runTop(cmd, "Album")
 	},
@@ -59,13 +59,13 @@ func init() {
 	topCmd.AddCommand(topArtistCmd)
 	topCmd.AddCommand(topAlbumCmd)
 
-	topCmd.PersistentFlags().StringVar(&topFrom, "from", "", "Batas awal tanggal (format: YYYY-MM-DD)")
-	topCmd.PersistentFlags().StringVar(&topTo, "to", "", "Batas akhir tanggal (format: YYYY-MM-DD)")
-	topCmd.PersistentFlags().BoolVar(&topDay, "day", false, "Peringkat hari ini")
-	topCmd.PersistentFlags().BoolVar(&topWeek, "week", false, "Peringkat 7 hari terakhir")
-	topCmd.PersistentFlags().BoolVar(&topMonth, "month", false, "Peringkat bulan berjalan")
-	topCmd.PersistentFlags().BoolVar(&topYear, "year", false, "Peringkat tahun berjalan")
-	topCmd.PersistentFlags().IntVarP(&topLimit, "limit", "n", 10, "Jumlah baris data yang ditampilkan (default 10, max 100)")
+	topCmd.PersistentFlags().StringVar(&topFrom, "from", "", "Start date boundary (format: YYYY-MM-DD)")
+	topCmd.PersistentFlags().StringVar(&topTo, "to", "", "End date boundary (format: YYYY-MM-DD)")
+	topCmd.PersistentFlags().BoolVar(&topDay, "day", false, "Today's rankings")
+	topCmd.PersistentFlags().BoolVar(&topWeek, "week", false, "Last 7 days rankings")
+	topCmd.PersistentFlags().BoolVar(&topMonth, "month", false, "Current month rankings")
+	topCmd.PersistentFlags().BoolVar(&topYear, "year", false, "Current year rankings")
+	topCmd.PersistentFlags().IntVarP(&topLimit, "limit", "n", 10, "Number of rows to display (default 10, max 100)")
 }
 
 func runTop(cmd *cobra.Command, targetType string) error {
@@ -104,7 +104,7 @@ func runTop(cmd *cobra.Command, targetType string) error {
 
 	fmt.Printf("=== Top %d %ss (%s) ===\n\n", limit, targetType, periodLabel)
 	if len(items) == 0 {
-		fmt.Println("Tidak ada data scrobble pada periode ini.")
+		fmt.Println("No scrobble records found for this period.")
 		return nil
 	}
 

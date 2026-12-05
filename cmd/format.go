@@ -15,8 +15,8 @@ func padRight(s string, width int) string {
 	return s + strings.Repeat(" ", width-visualWidth)
 }
 
-// calcColumnWidth menghitung lebar kolom visual optimal berdasarkan daftar string,
-// dibatasi di antara minWidth dan maxWidth.
+// calcColumnWidth computes the optimal visual column width across a list of strings,
+// clamped between minWidth and maxWidth.
 func calcColumnWidth(items []string, minWidth, maxWidth int) int {
 	width := minWidth
 	for _, s := range items {
@@ -30,7 +30,7 @@ func calcColumnWidth(items []string, minWidth, maxWidth int) int {
 	return width
 }
 
-// formatNumber memformat angka integer dengan pemisah ribuan titik (1234567 -> 1.234.567).
+// formatNumber formats an integer with dot thousand separators (1234567 -> 1.234.567).
 func formatNumber(n int) string {
 	if n < 0 {
 		return fmt.Sprintf("-%s", formatNumber(-n))

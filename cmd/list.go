@@ -15,10 +15,10 @@ var (
 
 var listCmd = &cobra.Command{
 	Use:   "list [track|artist|album]",
-	Short: "Menampilkan katalog pustaka musik (diurutkan A-Z)",
-	Long: `Menampilkan daftar unik track, artist, atau album yang tersimpan di pustaka lokal.
-Secara default diurutkan secara alfabetis (A-Z) dan mendukung pagination.
-Jika dipanggil tanpa subperintah, default akan menampilkan katalog track.`,
+	Short: "Display music library catalog (sorted A-Z)",
+	Long: `Display distinct tracks, artists, or albums stored in your local library.
+Sorted alphabetically (A-Z) by default with pagination support.
+Defaults to displaying the track catalog when invoked without a subcommand.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runLibraryList(cmd, "Track")
 	},
@@ -26,7 +26,7 @@ Jika dipanggil tanpa subperintah, default akan menampilkan katalog track.`,
 
 var listTrackCmd = &cobra.Command{
 	Use:   "track",
-	Short: "Menampilkan katalog lagu/track yang pernah didengarkan",
+	Short: "Display catalog of listened tracks",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runLibraryList(cmd, "Track")
 	},
@@ -34,7 +34,7 @@ var listTrackCmd = &cobra.Command{
 
 var listArtistCmd = &cobra.Command{
 	Use:   "artist",
-	Short: "Menampilkan katalog artist yang pernah didengarkan",
+	Short: "Display catalog of listened artists",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runLibraryList(cmd, "Artist")
 	},
@@ -42,7 +42,7 @@ var listArtistCmd = &cobra.Command{
 
 var listAlbumCmd = &cobra.Command{
 	Use:   "album",
-	Short: "Menampilkan katalog album yang pernah didengarkan",
+	Short: "Display catalog of listened albums",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runLibraryList(cmd, "Album")
 	},
@@ -54,8 +54,8 @@ func init() {
 	listCmd.AddCommand(listArtistCmd)
 	listCmd.AddCommand(listAlbumCmd)
 
-	listCmd.PersistentFlags().IntVarP(&listLimit, "limit", "n", 50, "Jumlah data per halaman (default 50, max 200)")
-	listCmd.PersistentFlags().IntVarP(&listPage, "page", "p", 1, "Nomor halaman (default 1)")
+	listCmd.PersistentFlags().IntVarP(&listLimit, "limit", "n", 50, "Number of entries per page (default 50, max 200)")
+	listCmd.PersistentFlags().IntVarP(&listPage, "page", "p", 1, "Page number (default 1)")
 }
 
 func runLibraryList(cmd *cobra.Command, targetType string) error {
@@ -87,12 +87,12 @@ func runLibraryList(cmd *cobra.Command, targetType string) error {
 	}
 
 	if result.TotalItems == 0 {
-		fmt.Printf("Pustaka %s masih kosong. Belum ada scrobble yang tersimpan.\n", targetType)
+		fmt.Printf("%s library is empty. No scrobbles have been recorded yet.\n", targetType)
 		return nil
 	}
 
 	if len(result.Items) == 0 {
-		fmt.Printf("Halaman %d kosong. Total hanya ada %d halaman.\n", page, result.TotalPages)
+		fmt.Printf("Page %d is empty. Total pages available: %d.\n", page, result.TotalPages)
 		return nil
 	}
 
@@ -125,7 +125,7 @@ func runLibraryList(cmd *cobra.Command, targetType string) error {
 		startItem, endItem, formatNumber(result.TotalItems), targetType, page, result.TotalPages)
 
 	if page < result.TotalPages {
-		fmt.Printf("Gunakan '-p %d' untuk melihat halaman berikutnya.\n", page+1)
+		fmt.Printf("Use '-p %d' to view the next page.\n", page+1)
 	}
 
 	return nil

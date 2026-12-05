@@ -3,11 +3,90 @@ package replica
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
 )
 
-// ListScrobbleLogsSince mengambil scrobble_logs mulai dari minPlayedAt (atau seluruhnya jika minPlayedAt <= 0).
+// ListScrobbleFingerprints scans lightweight composite keys using the covering unique index.
+func (r *Repository) ListScrobbleFingerprints(ctx context.Context) ([]model.ScrobbleFingerprint, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT played_at, raw_artist, raw_title
+		FROM scrobble_logs
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var fps []model.ScrobbleFingerprint
+	for rows.Next() {
+		var fp model.ScrobbleFingerprint
+		if err := rows.Scan(&fp.PlayedAt, &fp.RawArtist, &fp.RawTitle); err != nil {
+			return nil, err
+		}
+		fps = append(fps, fp)
+	}
+	return fps, rows.Err()
+}
+
+// ListScrobbleLogsByFingerprints fetches full scrobble_logs rows matching the given fingerprints
+// in safe bind-parameter chunks (250 tuples per query).
+func (r *Repository) ListScrobbleLogsByFingerprints(ctx context.Context, fps []model.ScrobbleFingerprint) ([]model.ReplicaScrobbleLog, error) {
+	if len(fps) == 0 {
+		return nil, nil
+	}
+
+	var logs []model.ReplicaScrobbleLog
+	for i := 0; i < len(fps); i += fingerprintChunkSize {
+		end := min(i+fingerprintChunkSize, len(fps))
+		chunk := fps[i:end]
+
+		tuplePlaceholders := strings.Repeat("(?,?,?),", len(chunk)-1) + "(?,?,?)"
+		query := fmt.Sprintf(`
+			SELECT id, track_id, raw_title, raw_artist, raw_album, played_at, created_at
+			FROM scrobble_logs
+			WHERE (played_at, raw_artist, raw_title) IN (%s)
+		`, tuplePlaceholders)
+
+		args := make([]any, 0, len(chunk)*3)
+		for _, fp := range chunk {
+			args = append(args, fp.PlayedAt, fp.RawArtist, fp.RawTitle)
+		}
+
+		rows, err := r.db.QueryContext(ctx, query, args...)
+		if err != nil {
+			return nil, err
+		}
+
+		for rows.Next() {
+			var l model.ReplicaScrobbleLog
+			var trackID, rawAlbum sql.NullString
+			if err := rows.Scan(&l.ID, &trackID, &l.RawTitle, &l.RawArtist, &rawAlbum, &l.PlayedAt, &l.CreatedAt); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			l.TrackID = trackID.String
+			l.RawAlbum = rawAlbum.String
+			logs = append(logs, l)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		_ = rows.Close()
+	}
+
+	sort.Slice(logs, func(i, j int) bool {
+		return logs[i].PlayedAt < logs[j].PlayedAt
+	})
+
+	return logs, nil
+}
+
+// ListScrobbleLogsSince fetches scrobble_logs starting from minPlayedAt (or all logs if minPlayedAt <= 0).
 func (r *Repository) ListScrobbleLogsSince(ctx context.Context, minPlayedAt int64) ([]model.ReplicaScrobbleLog, error) {
 	var rows *sql.Rows
 	var err error
@@ -45,7 +124,7 @@ func (r *Repository) ListScrobbleLogsSince(ctx context.Context, minPlayedAt int6
 	return logs, rows.Err()
 }
 
-// UpsertScrobbleLogsBatch menyisipkan scrobble baru dan menautkan track_id bila sebelumnya NULL.
+// UpsertScrobbleLogsBatch inserts new scrobbles idempotently and links track_id if previously NULL.
 func (r *Repository) UpsertScrobbleLogsBatch(ctx context.Context, batch []model.ReplicaScrobbleLog) (int, error) {
 	if len(batch) == 0 {
 		return 0, nil

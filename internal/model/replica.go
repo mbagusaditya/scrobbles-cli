@@ -2,30 +2,32 @@ package model
 
 import "time"
 
-// ReplicaDirection menentukan arah transfer data antar SQLite lokal dan Turso.
+// ReplicaDirection defines the data transfer direction between local SQLite and Turso Cloud.
 type ReplicaDirection string
 
 const (
-	DirectionPush ReplicaDirection = "push" // Lokal SQLite -> Turso Cloud
-	DirectionPull ReplicaDirection = "pull" // Turso Cloud -> Lokal SQLite
+	DirectionPush ReplicaDirection = "push" // Local SQLite -> Turso Cloud
+	DirectionPull ReplicaDirection = "pull" // Turso Cloud -> Local SQLite
 )
 
-// ReplicaOptions mengatur perilaku transfer sinkronisasi database.
+// ReplicaOptions configures database synchronization behavior.
 type ReplicaOptions struct {
-	Full      bool // Jika true, memaksa transfer seluruh baris tanpa memotong berdasarkan watermark terakhir
-	BatchSize int  // Ukuran batch transaksi untuk setiap tahap (default 500)
+	Full      bool // Transfer all rows without watermark truncation
+	Backfill  bool // Diff fingerprints and transfer only missing records across any time range
+	BatchSize int  // Transaction batch size per stage (default 500)
 }
 
-// ReplicaProgress melaporkan progres transfer per tahap/batch ke layer CLI.
+// ReplicaProgress reports stage/batch progress to the CLI layer.
 type ReplicaProgress struct {
-	Stage     string // "artists", "tracks", atau "scrobble_logs"
+	Stage     string // "fingerprints", "artists", "tracks", or "scrobble_logs"
 	Processed int
 	Total     int
 }
 
-// ReplicaResult merangkum hasil akhir eksekusi push/pull.
+// ReplicaResult summarizes the outcome of a push or pull execution.
 type ReplicaResult struct {
 	Direction        ReplicaDirection
+	MissingDetected  int
 	ArtistsProcessed int
 	ArtistsInserted  int
 	TracksProcessed  int
@@ -35,7 +37,15 @@ type ReplicaResult struct {
 	Duration         time.Duration
 }
 
-// DBStatsSummary menyimpan ringkasan jumlah baris pada satu instance database.
+// ScrobbleFingerprint uniquely identifies a scrobble event across databases
+// without relying on local UUID primary keys.
+type ScrobbleFingerprint struct {
+	PlayedAt  int64
+	RawArtist string
+	RawTitle  string
+}
+
+// DBStatsSummary holds row counts and the latest timestamp for a database instance.
 type DBStatsSummary struct {
 	ArtistsCount int
 	TracksCount  int
@@ -43,7 +53,7 @@ type DBStatsSummary struct {
 	LatestPlayed time.Time
 }
 
-// ReplicaArtist merepresentasikan baris tabel master artists untuk kebutuhan replikasi.
+// ReplicaArtist represents a master artists row for replication.
 type ReplicaArtist struct {
 	ID        string
 	Name      string
@@ -52,7 +62,7 @@ type ReplicaArtist struct {
 	CreatedAt int64
 }
 
-// ReplicaTrack merepresentasikan baris tabel master tracks untuk kebutuhan replikasi.
+// ReplicaTrack represents a master tracks row for replication.
 type ReplicaTrack struct {
 	ID         string
 	ArtistID   string
@@ -64,7 +74,7 @@ type ReplicaTrack struct {
 	CoverURL   string
 }
 
-// ReplicaScrobbleLog merepresentasikan baris tabel scrobble_logs untuk kebutuhan replikasi.
+// ReplicaScrobbleLog represents a scrobble_logs row for replication.
 type ReplicaScrobbleLog struct {
 	ID        string
 	TrackID   string
@@ -75,8 +85,7 @@ type ReplicaScrobbleLog struct {
 	CreatedAt int64
 }
 
-// TrackNaturalKey digunakan untuk mencocokkan track secara unik lintas database
-// meskipun UUID primary key-nya berbeda.
+// TrackNaturalKey matches tracks uniquely across databases even when UUID primary keys differ.
 type TrackNaturalKey struct {
 	ArtistID string
 	Title    string

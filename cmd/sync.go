@@ -20,10 +20,11 @@ var (
 
 var syncCmd = &cobra.Command{
 	Use:   "sync",
-	Short: "Sinkronisasi riwayat scrobble dari Last.fm ke Turso",
-	Long: `Mengambil scrobble musik dari Last.fm dan menyimpannya ke database Turso.
-Mendukung filter rentang tanggal --from dan --to, serta preset --day, --week, dan --month.
-Jika tanpa flag, secara default akan mengambil data untuk hari ini penuh.`,
+	Short: "Sync scrobble history from the active provider into local SQLite",
+	Long: `Fetch music scrobbles from the configured provider (ListenBrainz, teal.fm, or Last.fm)
+and store them in the local SQLite database.
+Supports --from and --to date range filters as well as --day, --week, and --month presets.
+Without flags, it syncs the full current day by default.`,
 	RunE: runSync,
 }
 
@@ -75,11 +76,11 @@ func (s *spinner) stopSpinner() {
 func init() {
 	rootCmd.AddCommand(syncCmd)
 
-	syncCmd.Flags().StringVar(&syncFrom, "from", "", "Batas awal pengambilan data (format: YYYY-MM-DD)")
-	syncCmd.Flags().StringVar(&syncTo, "to", "", "Batas akhir pengambilan data (format: YYYY-MM-DD)")
-	syncCmd.Flags().BoolVar(&syncDay, "day", false, "Sync data hari ini penuh")
-	syncCmd.Flags().BoolVar(&syncWeek, "week", false, "Sync data 7 hari terakhir")
-	syncCmd.Flags().BoolVar(&syncMonth, "month", false, "Sync data bulan berjalan (sejak tgl 1)")
+	syncCmd.Flags().StringVar(&syncFrom, "from", "", "Start date boundary (format: YYYY-MM-DD)")
+	syncCmd.Flags().StringVar(&syncTo, "to", "", "End date boundary (format: YYYY-MM-DD)")
+	syncCmd.Flags().BoolVar(&syncDay, "day", false, "Sync full current day")
+	syncCmd.Flags().BoolVar(&syncWeek, "week", false, "Sync the last 7 days")
+	syncCmd.Flags().BoolVar(&syncMonth, "month", false, "Sync the current month (since the 1st)")
 }
 
 func runSync(cmd *cobra.Command, args []string) error {
@@ -95,11 +96,9 @@ func runSync(cmd *cobra.Command, args []string) error {
 	todayEnd := time.Date(now.Year(), now.Month(), now.Day(), 23, 59, 59, 0, time.Local)
 
 	if fromTime.IsZero() && toTime.IsZero() {
-		// Default tanpa flag: sync hari ini penuh
 		fromTime = todayStart
 		toTime = todayEnd
 	} else if !fromTime.IsZero() && toTime.IsZero() {
-		// Hanya --from diisi: otomatis tarik sampai akhir hari ini
 		toTime = todayEnd
 	}
 
@@ -108,14 +107,15 @@ func runSync(cmd *cobra.Command, args []string) error {
 		return humanizeError(err)
 	}
 
-	fmt.Println("Memulai sinkronisasi scrobble...")
+	sourceName := scrobbleSvc.ProviderName()
+	fmt.Printf("Starting scrobble sync (source: %s)...\n", sourceName)
 	if fromTime.IsZero() {
-		fmt.Printf("Rentang: [Scrobble terakhir di DB] s.d. %s\n\n", toTime.Format("2006-01-02 15:04:05"))
+		fmt.Printf("Range: [Last scrobble in DB] to %s\n\n", toTime.Format("2006-01-02 15:04:05"))
 	} else {
-		fmt.Printf("Rentang: %s s.d. %s\n\n", fromTime.Format("2006-01-02 15:04:05"), toTime.Format("2006-01-02 15:04:05"))
+		fmt.Printf("Range: %s to %s\n\n", fromTime.Format("2006-01-02 15:04:05"), toTime.Format("2006-01-02 15:04:05"))
 	}
 
-	sp := startSpinner("Menghubungi Last.fm API...")
+	sp := startSpinner(fmt.Sprintf("Contacting %s API...", sourceName))
 	defer func() {
 		sp.stopSpinner()
 	}()
@@ -123,11 +123,16 @@ func runSync(cmd *cobra.Command, args []string) error {
 	onProgress := func(p model.PageProgress) {
 		sp.stopSpinner()
 
-		fmt.Printf("[Halaman %d/%d] Diambil: %d | Tersimpan: %d | Dilewati: %d\n",
-			p.Page, p.TotalPages, p.Fetched, p.Inserted, p.Skipped)
-
-		if p.Page < p.TotalPages {
-			sp = startSpinner(fmt.Sprintf("Mengambil halaman %d/%d...", p.Page+1, p.TotalPages))
+		if p.TotalPages > 0 {
+			fmt.Printf("[Page %d/%d] Fetched: %d | Inserted: %d | Skipped: %d\n",
+				p.Page, p.TotalPages, p.Fetched, p.Inserted, p.Skipped)
+			if p.Page < p.TotalPages {
+				sp = startSpinner(fmt.Sprintf("Fetching page %d/%d...", p.Page+1, p.TotalPages))
+			}
+		} else {
+			fmt.Printf("[Page %d] Fetched: %d | Inserted: %d | Skipped: %d\n",
+				p.Page, p.Fetched, p.Inserted, p.Skipped)
+			sp = startSpinner(fmt.Sprintf("Fetching page %d...", p.Page+1))
 		}
 	}
 
@@ -136,16 +141,16 @@ func runSync(cmd *cobra.Command, args []string) error {
 
 	if err != nil {
 		if result != nil && (result.Inserted > 0 || result.Skipped > 0) {
-			fmt.Printf("\n⚠️  Proses terhenti karena kesalahan:\n")
-			fmt.Printf("Sebagian data berhasil diamankan -> Tersimpan: %d, Dilewati: %d\n", result.Inserted, result.Skipped)
+			fmt.Printf("\n⚠️  Sync interrupted due to an error:\n")
+			fmt.Printf("Partial progress saved -> Inserted: %d, Skipped: %d\n", result.Inserted, result.Skipped)
 		}
 		return humanizeError(err)
 	}
 
-	fmt.Println("\nSinkronisasi selesai!")
-	fmt.Printf("Total Diambil   : %s\n", formatNumber(result.Fetched))
-	fmt.Printf("Total Tersimpan : %s\n", formatNumber(result.Inserted))
-	fmt.Printf("Total Duplikat  : %s\n", formatNumber(result.Skipped))
+	fmt.Println("\nSync completed!")
+	fmt.Printf("Total Fetched   : %s\n", formatNumber(result.Fetched))
+	fmt.Printf("Total Inserted  : %s\n", formatNumber(result.Inserted))
+	fmt.Printf("Total Duplicate : %s\n", formatNumber(result.Skipped))
 
 	return nil
 }

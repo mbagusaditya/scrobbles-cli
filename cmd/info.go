@@ -17,14 +17,14 @@ var (
 
 var infoCmd = &cobra.Command{
 	Use:   "info [track|artist|album] <query>",
-	Short: "Menampilkan detail informasi dan statistik entitas musik",
-	Long: `Menampilkan metadata global dari Last.fm yang dipadukan dengan statistik
-pribadi dari database Turso lokal untuk artis, album, atau lagu tertentu.`,
+	Short: "Display detailed metadata and personal statistics for a music entity",
+	Long: `Display public catalog metadata combined with personal listening statistics
+from your local SQLite database for a specific artist, album, or track.`,
 }
 
 var infoArtistCmd = &cobra.Command{
 	Use:   "artist <name>",
-	Short: "Menampilkan detail informasi artis",
+	Short: "Display detailed artist information",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runInfo(cmd, "Artist", args[0])
@@ -33,7 +33,7 @@ var infoArtistCmd = &cobra.Command{
 
 var infoAlbumCmd = &cobra.Command{
 	Use:   "album <title>",
-	Short: "Menampilkan detail informasi album",
+	Short: "Display detailed album information",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runInfo(cmd, "Album", args[0])
@@ -42,7 +42,7 @@ var infoAlbumCmd = &cobra.Command{
 
 var infoTrackCmd = &cobra.Command{
 	Use:   "track <title>",
-	Short: "Menampilkan detail informasi lagu/track",
+	Short: "Display detailed track information",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runInfo(cmd, "Track", args[0])
@@ -55,9 +55,9 @@ func init() {
 	infoCmd.AddCommand(infoAlbumCmd)
 	infoCmd.AddCommand(infoTrackCmd)
 
-	infoCmd.PersistentFlags().StringVarP(&infoArtist, "artist", "a", "", "Nama artis (opsional untuk track/album)")
-	infoCmd.PersistentFlags().StringVar(&infoFrom, "from", "", "Batas awal statistik (format: YYYY-MM-DD)")
-	infoCmd.PersistentFlags().StringVar(&infoTo, "to", "", "Batas akhir statistik (format: YYYY-MM-DD)")
+	infoCmd.PersistentFlags().StringVarP(&infoArtist, "artist", "a", "", "Artist name (optional for track/album)")
+	infoCmd.PersistentFlags().StringVar(&infoFrom, "from", "", "Start date boundary for statistics (format: YYYY-MM-DD)")
+	infoCmd.PersistentFlags().StringVar(&infoTo, "to", "", "End date boundary for statistics (format: YYYY-MM-DD)")
 }
 
 func runInfo(cmd *cobra.Command, targetType, query string) error {
@@ -96,7 +96,7 @@ func runInfo(cmd *cobra.Command, targetType, query string) error {
 
 	fmt.Printf("=== %s Info: %s ===\n\n", res.Type, res.Name)
 
-	fmt.Println("--- Global Metadata (Last.fm) ---")
+	fmt.Println("--- Global Metadata ---")
 	if res.Artist != "" {
 		fmt.Printf("Artist        : %s\n", res.Artist)
 	}
@@ -120,16 +120,16 @@ func runInfo(cmd *cobra.Command, targetType, query string) error {
 	}
 	fmt.Println()
 
-	fmt.Println("--- Your Statistics (Turso) ---")
-	fmt.Printf("Periode       : %s\n", periodLabel)
+	fmt.Println("--- Your Statistics ---")
+	fmt.Printf("Period        : %s\n", periodLabel)
 	fmt.Printf("Your Plays    : %s scrobbles\n", formatNumber(res.UserPlaycount))
 	if res.UserPlaycount > 0 {
-		fmt.Printf("Share Ratio   : %.2f%% dari total pustaka (%s scrobbles)\n",
+		fmt.Printf("Share Ratio   : %.2f%% of total library (%s scrobbles)\n",
 			res.ShareRatio, formatNumber(res.TotalLibrary))
 		fmt.Printf("First Heard   : %s\n", res.FirstHeard.Format("2006-01-02 15:04"))
 		fmt.Printf("Last Heard    : %s\n", res.LastHeard.Format("2006-01-02 15:04"))
 	} else {
-		fmt.Println("Status        : Belum pernah didengarkan di database lokal.")
+		fmt.Println("Status        : Never played in your local database.")
 	}
 
 	return nil

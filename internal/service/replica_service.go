@@ -3,15 +3,15 @@ package service
 import (
 	"context"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
 	"github.com/mbagusaditya/scrobbles-cli/internal/repository"
 )
 
-// ReplicaService mengorkestrasi sinkronisasi data dua arah antara repository lokal dan remote
-// menggunakan strategi Watermark + Scoped Master agar tidak pernah melakukan full table scan
-// pada sinkronisasi harian.
+// ReplicaService orchestrates bidirectional synchronization between local SQLite
+// and Turso Cloud using Watermark, Full, or Fingerprint-Diff Backfill + Scoped Master strategies.
 type ReplicaService struct {
 	localRepo  *repository.ReplicaRepository
 	remoteRepo *repository.ReplicaRepository
@@ -24,25 +24,25 @@ func NewReplicaService(localRepo, remoteRepo *repository.ReplicaRepository) *Rep
 	}
 }
 
-// Push mengirim data baru/terbaru dari SQLite lokal ke Turso Cloud.
+// Push uploads missing or recent scrobbles from local SQLite to Turso Cloud.
 func (s *ReplicaService) Push(ctx context.Context, opts model.ReplicaOptions, onProgress func(model.ReplicaProgress)) (*model.ReplicaResult, error) {
 	return s.transfer(ctx, model.DirectionPush, s.localRepo, s.remoteRepo, opts, onProgress)
 }
 
-// Pull menarik data baru/terbaru dari Turso Cloud ke SQLite lokal.
+// Pull downloads missing or recent scrobbles from Turso Cloud to local SQLite.
 func (s *ReplicaService) Pull(ctx context.Context, opts model.ReplicaOptions, onProgress func(model.ReplicaProgress)) (*model.ReplicaResult, error) {
 	return s.transfer(ctx, model.DirectionPull, s.remoteRepo, s.localRepo, opts, onProgress)
 }
 
-// InspectDatabases mengambil ringkasan jumlah entitas pada SQLite lokal dan Turso Cloud.
+// InspectDatabases retrieves entity counts and latest scrobble timestamps from both databases.
 func (s *ReplicaService) InspectDatabases(ctx context.Context) (local, remote model.DBStatsSummary, err error) {
 	local, err = s.localRepo.GetSummary(ctx)
 	if err != nil {
-		return local, remote, fmt.Errorf("gagal membaca ringkasan SQLite lokal: %w", err)
+		return local, remote, fmt.Errorf("failed to read local SQLite summary: %w", err)
 	}
 	remote, err = s.remoteRepo.GetSummary(ctx)
 	if err != nil {
-		return local, remote, fmt.Errorf("gagal membaca ringkasan Turso remote: %w", err)
+		return local, remote, fmt.Errorf("failed to read remote Turso summary: %w", err)
 	}
 	return local, remote, nil
 }
@@ -63,31 +63,40 @@ func (s *ReplicaService) transfer(
 
 	res := &model.ReplicaResult{Direction: dir}
 
-	// 1. Tentukan watermark incremental (kecuali opts.Full = true) dan tarik log kandidat dari sumber
-	var minPlayedAt int64
-	if !opts.Full {
-		maxDstPlayed, err := dst.GetMaxPlayedAt(ctx)
+	var srcLogs []model.ReplicaScrobbleLog
+	var err error
+
+	if opts.Backfill {
+		srcLogs, err = s.collectBackfillLogs(ctx, src, dst, res, onProgress)
 		if err != nil {
-			return nil, fmt.Errorf("gagal membaca watermark tujuan: %w", err)
+			return nil, err
 		}
-		if maxDstPlayed > 86400 {
-			// Mundur 24 jam sebagai safety window untuk menangkap scrobble terlambat
-			minPlayedAt = maxDstPlayed - 86400
+	} else {
+		var minPlayedAt int64
+		if !opts.Full {
+			maxDstPlayed, err := dst.GetMaxPlayedAt(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("failed to read destination watermark: %w", err)
+			}
+			if maxDstPlayed > 86400 {
+				// Step back 24 hours as a safety window to catch delayed scrobbles
+				minPlayedAt = maxDstPlayed - 86400
+			}
+		}
+
+		srcLogs, err = src.ListScrobbleLogsSince(ctx, minPlayedAt)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read scrobble_logs from source: %w", err)
 		}
 	}
 
-	srcLogs, err := src.ListScrobbleLogsSince(ctx, minPlayedAt)
-	if err != nil {
-		return nil, fmt.Errorf("gagal membaca scrobble_logs dari sumber: %w", err)
-	}
-
-	// Short-circuit: jika tidak ada log dalam rentang tersebut, tidak perlu menyentuh tabel master
+	// Short-circuit: if no candidate logs exist, skip touching master tables
 	if len(srcLogs) == 0 {
 		res.Duration = time.Since(start)
 		return res, nil
 	}
 
-	// 2. Kumpulkan track_id unik yang direferensikan oleh log baru saja (Scoped Master)
+	// 2. Collect unique track_ids referenced by candidate logs (Scoped Master)
 	trackIDSet := make(map[string]struct{})
 	for _, l := range srcLogs {
 		if l.TrackID != "" {
@@ -97,10 +106,10 @@ func (s *ReplicaService) transfer(
 
 	srcTracks, err := src.ListTracksByIDs(ctx, keysOfSet(trackIDSet))
 	if err != nil {
-		return nil, fmt.Errorf("gagal membaca tracks terkait dari sumber: %w", err)
+		return nil, fmt.Errorf("failed to read referenced tracks from source: %w", err)
 	}
 
-	// 3. Kumpulkan artist_id unik yang direferensikan oleh tracks terkait
+	// 3. Collect unique artist_ids referenced by those tracks
 	artistIDSet := make(map[string]struct{}, len(srcTracks))
 	for _, t := range srcTracks {
 		if t.ArtistID != "" {
@@ -110,35 +119,88 @@ func (s *ReplicaService) transfer(
 
 	srcArtists, err := src.ListArtistsByIDs(ctx, keysOfSet(artistIDSet))
 	if err != nil {
-		return nil, fmt.Errorf("gagal membaca artists terkait dari sumber: %w", err)
+		return nil, fmt.Errorf("failed to read referenced artists from source: %w", err)
 	}
 
-	// 4. Sinkronisasi scoped artists -> bangun peta sourceArtistID -> targetArtistID
+	// 4. Sync scoped artists -> build sourceArtistID -> targetArtistID map
 	artistIDMap, insertedArtists, err := s.syncScopedArtists(ctx, dst, srcArtists, batchSize, onProgress)
 	if err != nil {
-		return nil, fmt.Errorf("gagal sinkronisasi artists: %w", err)
+		return nil, fmt.Errorf("failed to sync artists: %w", err)
 	}
 	res.ArtistsProcessed = len(srcArtists)
 	res.ArtistsInserted = insertedArtists
 
-	// 5. Sinkronisasi scoped tracks -> bangun peta sourceTrackID -> targetTrackID
+	// 5. Sync scoped tracks -> build sourceTrackID -> targetTrackID map
 	trackIDMap, insertedTracks, err := s.syncScopedTracks(ctx, dst, srcTracks, artistIDMap, batchSize, onProgress)
 	if err != nil {
-		return nil, fmt.Errorf("gagal sinkronisasi tracks: %w", err)
+		return nil, fmt.Errorf("failed to sync tracks: %w", err)
 	}
 	res.TracksProcessed = len(srcTracks)
 	res.TracksInserted = insertedTracks
 
-	// 6. Sinkronisasi scrobble_logs dengan track_id yang sudah di-remap
+	// 6. Sync scrobble_logs with remapped track_ids
 	insertedLogs, err := s.syncLogs(ctx, dst, srcLogs, trackIDMap, batchSize, onProgress)
 	if err != nil {
-		return nil, fmt.Errorf("gagal sinkronisasi scrobble_logs: %w", err)
+		return nil, fmt.Errorf("failed to sync scrobble_logs: %w", err)
 	}
 	res.LogsProcessed = len(srcLogs)
 	res.LogsInserted = insertedLogs
 	res.Duration = time.Since(start)
 
 	return res, nil
+}
+
+func (s *ReplicaService) collectBackfillLogs(
+	ctx context.Context,
+	src *repository.ReplicaRepository,
+	dst *repository.ReplicaRepository,
+	res *model.ReplicaResult,
+	onProgress func(model.ReplicaProgress),
+) ([]model.ReplicaScrobbleLog, error) {
+	srcFingerprints, err := src.ListScrobbleFingerprints(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read source fingerprints: %w", err)
+	}
+
+	dstFingerprints, err := dst.ListScrobbleFingerprints(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read destination fingerprints: %w", err)
+	}
+
+	dstSet := make(map[model.ScrobbleFingerprint]struct{}, len(dstFingerprints))
+	for _, fp := range dstFingerprints {
+		dstSet[fp] = struct{}{}
+	}
+
+	var missing []model.ScrobbleFingerprint
+	for _, fp := range srcFingerprints {
+		if _, exists := dstSet[fp]; !exists {
+			missing = append(missing, fp)
+		}
+	}
+
+	res.MissingDetected = len(missing)
+	if onProgress != nil {
+		onProgress(model.ReplicaProgress{
+			Stage:     "fingerprints",
+			Processed: len(missing),
+			Total:     len(srcFingerprints),
+		})
+	}
+
+	if len(missing) == 0 {
+		return nil, nil
+	}
+
+	sort.Slice(missing, func(i, j int) bool {
+		return missing[i].PlayedAt < missing[j].PlayedAt
+	})
+
+	logs, err := src.ListScrobbleLogsByFingerprints(ctx, missing)
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch missing scrobble rows: %w", err)
+	}
+	return logs, nil
 }
 
 func (s *ReplicaService) syncScopedArtists(

@@ -20,22 +20,22 @@ var (
 var historyCmd = &cobra.Command{
 	Use:     "history",
 	Aliases: []string{"log", "logs"},
-	Short:   "Menampilkan riwayat scrobble kronologis dari database",
-	Long: `Menampilkan riwayat pemutaran scrobble lagu secara berurutan (dari yang terbaru).
-Mendukung filter berdasarkan nama artis, nama album, rentang tanggal (--from / --to),
-serta pagination (-n / -p).`,
+	Short:   "Display chronological scrobble history from the database",
+	Long: `Display chronological scrobble playback logs in reverse order (newest first).
+Supports filtering by artist name, album name, date range (--from / --to),
+and pagination (-n / -p).`,
 	RunE: runHistory,
 }
 
 func init() {
 	rootCmd.AddCommand(historyCmd)
 
-	historyCmd.Flags().StringVarP(&historyArtist, "artist", "a", "", "Filter exact nama artis")
-	historyCmd.Flags().StringVar(&historyAlbum, "album", "", "Filter exact nama album")
-	historyCmd.Flags().StringVar(&historyFrom, "from", "", "Batas awal tanggal (format: YYYY-MM-DD)")
-	historyCmd.Flags().StringVar(&historyTo, "to", "", "Batas akhir tanggal (format: YYYY-MM-DD)")
-	historyCmd.Flags().IntVarP(&historyLimit, "limit", "n", 50, "Jumlah data per halaman (default 50, max 200)")
-	historyCmd.Flags().IntVarP(&historyPage, "page", "p", 1, "Nomor halaman pagination (default 1)")
+	historyCmd.Flags().StringVarP(&historyArtist, "artist", "a", "", "Exact artist name filter")
+	historyCmd.Flags().StringVar(&historyAlbum, "album", "", "Exact album name filter")
+	historyCmd.Flags().StringVar(&historyFrom, "from", "", "Start date boundary (format: YYYY-MM-DD)")
+	historyCmd.Flags().StringVar(&historyTo, "to", "", "End date boundary (format: YYYY-MM-DD)")
+	historyCmd.Flags().IntVarP(&historyLimit, "limit", "n", 50, "Number of entries per page (default 50, max 200)")
+	historyCmd.Flags().IntVarP(&historyPage, "page", "p", 1, "Pagination page number (default 1)")
 }
 
 func runHistory(cmd *cobra.Command, args []string) error {
@@ -66,7 +66,7 @@ func runHistory(cmd *cobra.Command, args []string) error {
 	}
 
 	if len(scrobbles) == 0 {
-		fmt.Println("Tidak ada riwayat scrobble yang ditemukan untuk kriteria ini.")
+		fmt.Println("No scrobble history found matching these criteria.")
 		return nil
 	}
 

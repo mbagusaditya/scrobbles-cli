@@ -15,14 +15,14 @@ var (
 
 var aliasCmd = &cobra.Command{
 	Use:   "alias",
-	Short: "Mengelola pemetaan alias judul lagu lokal (aliases.json)",
-	Long: `Mengelola aturan normalisasi judul track pada file JSON lokal (~/.config/scrobbles/aliases.json)
-untuk menggabungkan statistik lagu duplikat (misal variasi Kanji vs Romaji) tanpa mengubah database.`,
+	Short: "Manage local track title alias mappings (aliases.json)",
+	Long: `Manage track title normalization rules in your local JSON file (~/.config/scrobbles/aliases.json)
+to merge duplicate track statistics (e.g., Kanji vs. Romaji variants) without mutating the database.`,
 }
 
 var aliasListCmd = &cobra.Command{
 	Use:   "list",
-	Short: "Menampilkan daftar aturan alias yang aktif",
+	Short: "Display active track alias rules",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		aliasSvc, err := app.AliasService()
 		if err != nil {
@@ -30,10 +30,10 @@ var aliasListCmd = &cobra.Command{
 		}
 
 		aliases := aliasSvc.ListTrackAliases()
-		fmt.Printf("File konfigurasi: %s\n\n", aliasSvc.ConfigPath())
+		fmt.Printf("Config file: %s\n\n", aliasSvc.ConfigPath())
 
 		if len(aliases) == 0 {
-			fmt.Println("Belum ada aturan alias yang terdaftar.")
+			fmt.Println("No alias rules registered yet.")
 			return nil
 		}
 
@@ -47,7 +47,7 @@ var aliasListCmd = &cobra.Command{
 
 var aliasAddCmd = &cobra.Command{
 	Use:     "add",
-	Short:   "Menambahkan aturan alias judul lagu baru",
+	Short:   "Add a new track title alias rule",
 	Example: `  scrobbles alias add -a "MyGO!!!!!" --from "孤壊牢 - KOKORO" --to "孤壊牢"`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		aliasSvc, err := app.AliasService()
@@ -59,20 +59,20 @@ var aliasAddCmd = &cobra.Command{
 			return humanizeError(err)
 		}
 
-		fmt.Printf("✅ Alias disimpan: [%s] %q -> %q\n", aliasArtist, aliasFrom, aliasTo)
+		fmt.Printf("✅ Alias saved: [%s] %q -> %q\n", aliasArtist, aliasFrom, aliasTo)
 		return nil
 	},
 }
 
 var aliasRemoveCmd = &cobra.Command{
-	Use:     "remove <nomor_urut>",
+	Use:     "remove <index>",
 	Aliases: []string{"rm", "delete"},
-	Short:   "Menghapus aturan alias berdasarkan nomor indeks di 'alias list'",
+	Short:   "Remove an alias rule by its index number from 'alias list'",
 	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		idx, err := strconv.Atoi(args[0])
 		if err != nil {
-			return fmt.Errorf("nomor indeks harus berupa angka: %w", err)
+			return fmt.Errorf("index must be a valid integer: %w", err)
 		}
 
 		aliasSvc, err := app.AliasService()
@@ -85,7 +85,7 @@ var aliasRemoveCmd = &cobra.Command{
 			return humanizeError(err)
 		}
 
-		fmt.Printf("🗑️  Alias dihapus: [%s] %q -> %q\n", removed.Artist, removed.From, removed.To)
+		fmt.Printf("🗑️  Alias removed: [%s] %q -> %q\n", removed.Artist, removed.From, removed.To)
 		return nil
 	},
 }
@@ -96,9 +96,9 @@ func init() {
 	aliasCmd.AddCommand(aliasAddCmd)
 	aliasCmd.AddCommand(aliasRemoveCmd)
 
-	aliasAddCmd.Flags().StringVarP(&aliasArtist, "artist", "a", "", "Nama artis (wajib)")
-	aliasAddCmd.Flags().StringVar(&aliasFrom, "from", "", "Judul lagu varian/lama yang ingin digabung (wajib)")
-	aliasAddCmd.Flags().StringVar(&aliasTo, "to", "", "Judul lagu utama/kanonik tujuan (wajib)")
+	aliasAddCmd.Flags().StringVarP(&aliasArtist, "artist", "a", "", "Artist name (required)")
+	aliasAddCmd.Flags().StringVar(&aliasFrom, "from", "", "Variant/legacy track title to merge (required)")
+	aliasAddCmd.Flags().StringVar(&aliasTo, "to", "", "Target canonical track title (required)")
 
 	_ = aliasAddCmd.MarkFlagRequired("artist")
 	_ = aliasAddCmd.MarkFlagRequired("from")

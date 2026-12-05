@@ -9,10 +9,13 @@ import (
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
 )
 
-const inClauseChunkSize = 200
+const (
+	inClauseChunkSize    = 200
+	fingerprintChunkSize = 250 // 250 tuples * 3 bind params = 750 params (safe under SQLite's 999 limit)
+)
 
-// Repository adalah base struct untuk seluruh operasi pembacaan dan penulisan batch SQL
-// pada satu instance database (baik SQLite lokal maupun Turso Cloud).
+// Repository provides batched SQL read/write operations on a single database instance
+// (either local SQLite or Turso Cloud).
 type Repository struct {
 	db *sql.DB
 }
@@ -21,7 +24,7 @@ func NewRepository(db *sql.DB) *Repository {
 	return &Repository{db: db}
 }
 
-// GetSummary mengambil ringkasan jumlah entitas dan timestamp scrobble terakhir.
+// GetSummary retrieves entity row counts and the latest scrobble timestamp.
 func (r *Repository) GetSummary(ctx context.Context) (model.DBStatsSummary, error) {
 	var sum model.DBStatsSummary
 
@@ -43,7 +46,7 @@ func (r *Repository) GetSummary(ctx context.Context) (model.DBStatsSummary, erro
 	return sum, nil
 }
 
-// GetMaxPlayedAt mengembalikan unix timestamp scrobble terbaru di database (0 jika kosong).
+// GetMaxPlayedAt returns the latest scrobble UNIX timestamp in the database (0 if empty).
 func (r *Repository) GetMaxPlayedAt(ctx context.Context) (int64, error) {
 	var maxPlayed sql.NullInt64
 	if err := r.db.QueryRowContext(ctx, `SELECT MAX(played_at) FROM scrobble_logs`).Scan(&maxPlayed); err != nil {

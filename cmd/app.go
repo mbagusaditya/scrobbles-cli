@@ -4,19 +4,24 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/config"
 	"github.com/mbagusaditya/scrobbles-cli/internal/db"
-	"github.com/mbagusaditya/scrobbles-cli/internal/lastfm"
+	"github.com/mbagusaditya/scrobbles-cli/internal/provider"
+	"github.com/mbagusaditya/scrobbles-cli/internal/provider/lastfm"
+	"github.com/mbagusaditya/scrobbles-cli/internal/provider/listenbrainz"
+	"github.com/mbagusaditya/scrobbles-cli/internal/provider/tealfm"
 	"github.com/mbagusaditya/scrobbles-cli/internal/repository"
 	"github.com/mbagusaditya/scrobbles-cli/internal/service"
 )
 
 type App struct {
-	cfg      *config.Config
-	db       *sql.DB
-	remoteDB *sql.DB
-	client   *lastfm.Client
+	cfg              *config.Config
+	db               *sql.DB
+	remoteDB         *sql.DB
+	scrobbleProvider provider.ScrobbleProvider
+	metadataProvider provider.MetadataProvider
 
 	aliasSvc    *service.AliasService
 	replicaSvc  *service.ReplicaService
@@ -41,14 +46,14 @@ func (a *App) Config() (*config.Config, error) {
 
 	cfg, err := config.Load()
 	if err != nil {
-		return nil, fmt.Errorf("gagal memuat konfigurasi: %w", err)
+		return nil, fmt.Errorf("failed to load configuration: %w", err)
 	}
 
 	a.cfg = cfg
 	return a.cfg, nil
 }
 
-// DB membuka koneksi database SQLite lokal secara lazy.
+// DB lazily opens the local SQLite database connection.
 func (a *App) DB() (*sql.DB, error) {
 	if a.db != nil {
 		return a.db, nil
@@ -61,14 +66,14 @@ func (a *App) DB() (*sql.DB, error) {
 
 	database, err := db.OpenLocal(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("gagal membuka database lokal: %w", err)
+		return nil, fmt.Errorf("failed to open local database: %w", err)
 	}
 
 	a.db = database
 	return a.db, nil
 }
 
-// RemoteDB membuka koneksi database Turso Cloud secara lazy (khusus untuk `scrobbles db`).
+// RemoteDB lazily opens the Turso Cloud database connection (used by `scrobbles db`).
 func (a *App) RemoteDB() (*sql.DB, error) {
 	if a.remoteDB != nil {
 		return a.remoteDB, nil
@@ -88,9 +93,10 @@ func (a *App) RemoteDB() (*sql.DB, error) {
 	return a.remoteDB, nil
 }
 
-func (a *App) LastfmClient() (*lastfm.Client, error) {
-	if a.client != nil {
-		return a.client, nil
+// ScrobbleProvider builds the active ScrobbleProvider selected in configuration.
+func (a *App) ScrobbleProvider() (provider.ScrobbleProvider, error) {
+	if a.scrobbleProvider != nil {
+		return a.scrobbleProvider, nil
 	}
 
 	cfg, err := a.Config()
@@ -98,8 +104,45 @@ func (a *App) LastfmClient() (*lastfm.Client, error) {
 		return nil, err
 	}
 
-	a.client = lastfm.NewClient(cfg.LastfmAPIKey, cfg.LastfmUsername)
-	return a.client, nil
+	switch strings.ToUpper(strings.TrimSpace(cfg.Source)) {
+	case "", provider.SourceListenBrainz:
+		if strings.TrimSpace(cfg.ListenBrainz.Username) == "" {
+			return nil, fmt.Errorf("%w: listenbrainz.username is not set (run: scrobbles config listenbrainz.username=<username>)", provider.ErrInvalidConfig)
+		}
+		a.scrobbleProvider = listenbrainz.NewClient(cfg.ListenBrainz.Username, cfg.ListenBrainz.Token, nil)
+
+	case provider.SourceTealFM:
+		if strings.TrimSpace(cfg.TealFM.Identifier) == "" {
+			return nil, fmt.Errorf("%w: tealfm.identifier is not set (run: scrobbles config tealfm.identifier=<handle-or-did>)", provider.ErrInvalidConfig)
+		}
+		a.scrobbleProvider = tealfm.NewClient(cfg.TealFM.Identifier, cfg.TealFM.PDSURL, nil)
+
+	case provider.SourceLastFM:
+		if strings.TrimSpace(cfg.LastFM.APIKey) == "" || strings.TrimSpace(cfg.LastFM.Username) == "" {
+			return nil, fmt.Errorf("%w: lastfm.api_key and lastfm.username are required for LASTFM source", provider.ErrInvalidConfig)
+		}
+		a.scrobbleProvider = lastfm.NewClient(cfg.LastFM.APIKey, cfg.LastFM.Username, nil)
+
+	default:
+		return nil, fmt.Errorf("%w: unsupported scrobble source %q", provider.ErrInvalidConfig, cfg.Source)
+	}
+
+	return a.scrobbleProvider, nil
+}
+
+// MetadataProvider builds the public catalog metadata provider (Last.fm track/artist/album info).
+func (a *App) MetadataProvider() (provider.MetadataProvider, error) {
+	if a.metadataProvider != nil {
+		return a.metadataProvider, nil
+	}
+
+	cfg, err := a.Config()
+	if err != nil {
+		return nil, err
+	}
+
+	a.metadataProvider = lastfm.NewClient(cfg.LastFM.APIKey, cfg.LastFM.Username, nil)
+	return a.metadataProvider, nil
 }
 
 func (a *App) AliasService() (*service.AliasService, error) {
@@ -109,12 +152,12 @@ func (a *App) AliasService() (*service.AliasService, error) {
 
 	aliasRepo, err := repository.NewAliasRepository("")
 	if err != nil {
-		return nil, fmt.Errorf("gagal menyiapkan repository alias: %w", err)
+		return nil, fmt.Errorf("failed to initialize alias repository: %w", err)
 	}
 
 	svc, err := service.NewAliasService(aliasRepo)
 	if err != nil {
-		return nil, fmt.Errorf("gagal memuat konfigurasi alias: %w", err)
+		return nil, fmt.Errorf("failed to load alias configuration: %w", err)
 	}
 
 	a.aliasSvc = svc
@@ -152,7 +195,7 @@ func (a *App) ScrobbleService() (*service.ScrobbleService, error) {
 		return nil, err
 	}
 
-	client, err := a.LastfmClient()
+	scrobbleProv, err := a.ScrobbleProvider()
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +206,7 @@ func (a *App) ScrobbleService() (*service.ScrobbleService, error) {
 	}
 
 	repo := repository.NewScrobbleRepository(database)
-	a.scrobbleSvc = service.NewScrobbleService(repo, client, aliasSvc)
+	a.scrobbleSvc = service.NewScrobbleService(repo, scrobbleProv, aliasSvc)
 	return a.scrobbleSvc, nil
 }
 
@@ -177,7 +220,7 @@ func (a *App) InfoService() (*service.InfoService, error) {
 		return nil, err
 	}
 
-	client, err := a.LastfmClient()
+	metaProv, err := a.MetadataProvider()
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +231,7 @@ func (a *App) InfoService() (*service.InfoService, error) {
 	}
 
 	repo := repository.NewInfoRepository(database)
-	a.infoSvc = service.NewInfoService(repo, client, aliasSvc)
+	a.infoSvc = service.NewInfoService(repo, metaProv, aliasSvc)
 	return a.infoSvc, nil
 }
 
@@ -242,7 +285,7 @@ func (a *App) ResolverService() (*service.ResolverService, error) {
 		return nil, err
 	}
 
-	client, err := a.LastfmClient()
+	metaProv, err := a.MetadataProvider()
 	if err != nil {
 		return nil, err
 	}
@@ -254,7 +297,7 @@ func (a *App) ResolverService() (*service.ResolverService, error) {
 
 	resolverRepo := repository.NewResolverRepository(database)
 	trackRepo := repository.NewTrackRepository(database)
-	a.resolverSvc = service.NewResolverService(resolverRepo, trackRepo, client, aliasSvc)
+	a.resolverSvc = service.NewResolverService(resolverRepo, trackRepo, metaProv, aliasSvc)
 	return a.resolverSvc, nil
 }
 
@@ -329,7 +372,7 @@ func (a *App) WrappedService() (*service.WrappedService, error) {
 	return a.wrappedSvc, nil
 }
 
-// Close menutup seluruh koneksi database (lokal maupun remote) yang sempat dibuka.
+// Close closes all opened local and remote database connections.
 func (a *App) Close() error {
 	var errs []error
 	if a.db != nil {

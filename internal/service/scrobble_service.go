@@ -6,14 +6,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mbagusaditya/scrobbles-cli/internal/lastfm"
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/provider"
 	"github.com/mbagusaditya/scrobbles-cli/internal/repository"
 )
 
 const (
 	MaxCustomRangeDays     = 7
 	syncPageRateLimitDelay = 500 * time.Millisecond
+	defaultSyncBatchLimit  = 200
 )
 
 type ListFilter struct {
@@ -27,47 +28,99 @@ type ListFilter struct {
 
 type ProgressFunc func(p model.PageProgress)
 
-// ScrobbleService mengorkestrasi pengambilan data dari Last.fm API,
-// normalisasi judul lagu, penyimpanan log scrobble, serta pembacaan riwayat.
+// ScrobbleService orchestrates fetching scrobbles from an active ScrobbleProvider,
+// normalizing track titles via aliases, storing scrobble logs, and querying history.
 type ScrobbleService struct {
-	repo   repository.ScrobbleRepository
-	client *lastfm.Client
-	alias  *AliasService
+	repo     repository.ScrobbleRepository
+	provider provider.ScrobbleProvider
+	alias    *AliasService
 }
 
-func NewScrobbleService(repo repository.ScrobbleRepository, client *lastfm.Client, alias *AliasService) *ScrobbleService {
+func NewScrobbleService(repo repository.ScrobbleRepository, scrobbleProvider provider.ScrobbleProvider, alias *AliasService) *ScrobbleService {
 	return &ScrobbleService{
-		repo:   repo,
-		client: client,
-		alias:  alias,
+		repo:     repo,
+		provider: scrobbleProvider,
+		alias:    alias,
 	}
+}
+
+// ProviderName returns the canonical identifier of the active ScrobbleProvider.
+func (s *ScrobbleService) ProviderName() string {
+	if s.provider == nil {
+		return ""
+	}
+	return s.provider.Name()
 }
 
 func (s *ScrobbleService) SyncLatest(ctx context.Context, onProgress ProgressFunc) (*model.SyncResult, error) {
 	lastPlayedAt, err := s.repo.GetLastPlayedAt(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("gagal mengambil timestamp scrobble terakhir: %w", err)
+		return nil, fmt.Errorf("failed to fetch last scrobble timestamp: %w", err)
 	}
 
 	return s.FetchRange(ctx, lastPlayedAt, time.Now(), onProgress)
 }
 
 func (s *ScrobbleService) FetchRange(ctx context.Context, from, to time.Time, onProgress ProgressFunc) (*model.SyncResult, error) {
+	if s.provider == nil {
+		return nil, fmt.Errorf("%w: no active scrobble provider configured", provider.ErrInvalidConfig)
+	}
+
 	if from.IsZero() {
 		lastPlayed, err := s.repo.GetLastPlayedAt(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("gagal mengambil timestamp scrobble terakhir: %w", err)
+			return nil, fmt.Errorf("failed to fetch last scrobble timestamp: %w", err)
 		}
 		from = lastPlayed
 	}
 
+	var fromTS int64
+	if !from.IsZero() {
+		fromTS = from.Unix()
+	}
+
+	var toTS int64
+	if !to.IsZero() {
+		toTS = to.Unix()
+	}
+
 	result := &model.SyncResult{}
+	cursor := ""
 	page := 1
 
 	for {
-		resp, err := s.client.GetRecentTracks(ctx, from, to, page)
+		resp, err := s.provider.FetchRecent(ctx, model.FetchOptions{
+			Limit:  defaultSyncBatchLimit,
+			Cursor: cursor,
+			From:   fromTS,
+			To:     toTS,
+		})
 		if err != nil {
-			return result, fmt.Errorf("gagal fetch halaman %d dari Last.fm: %w", page, err)
+			return result, fmt.Errorf("failed to fetch page %d from %s: %w", page, s.provider.Name(), err)
+		}
+
+		scrobbles := s.mapItemsToScrobbles(resp.Items)
+		result.Fetched += len(scrobbles)
+
+		inserted, skipped, err := s.repo.InsertBatch(ctx, scrobbles)
+		if err != nil {
+			return result, fmt.Errorf("failed to insert batch on page %d: %w", page, err)
+		}
+		result.Inserted += inserted
+		result.Skipped += skipped
+
+		if onProgress != nil {
+			onProgress(model.PageProgress{
+				Page:       page,
+				TotalPages: 0,
+				Fetched:    len(scrobbles),
+				Inserted:   inserted,
+				Skipped:    skipped,
+			})
+		}
+
+		if !resp.HasMore || resp.NextCursor == "" {
+			break
 		}
 
 		select {
@@ -76,30 +129,7 @@ func (s *ScrobbleService) FetchRange(ctx context.Context, from, to time.Time, on
 			return result, ctx.Err()
 		}
 
-		scrobbles := s.mapTracksToScrobbles(resp.RecentTracks.Tracks)
-		result.Fetched += len(scrobbles)
-
-		inserted, skipped, err := s.repo.InsertBatch(ctx, scrobbles)
-		if err != nil {
-			return result, fmt.Errorf("gagal insert batch halaman %d: %w", page, err)
-		}
-		result.Inserted += inserted
-		result.Skipped += skipped
-
-		totalPages := resp.RecentTracks.Attr.TotalPagesInt()
-		if onProgress != nil {
-			onProgress(model.PageProgress{
-				Page:       page,
-				TotalPages: totalPages,
-				Fetched:    len(scrobbles),
-				Inserted:   inserted,
-				Skipped:    skipped,
-			})
-		}
-
-		if page >= totalPages {
-			break
-		}
+		cursor = resp.NextCursor
 		page++
 	}
 
@@ -131,26 +161,24 @@ func (s *ScrobbleService) ListScrobbles(ctx context.Context, filter ListFilter) 
 	return s.repo.List(ctx, repoFilter)
 }
 
-func (s *ScrobbleService) mapTracksToScrobbles(tracks lastfm.TrackList) []*model.Scrobble {
-	scrobbles := make([]*model.Scrobble, 0, len(tracks))
+func (s *ScrobbleService) mapItemsToScrobbles(items []model.ScrobbleItem) []*model.Scrobble {
+	scrobbles := make([]*model.Scrobble, 0, len(items))
 
-	for _, t := range tracks {
-		if t.IsNowPlaying() {
+	for _, item := range items {
+		if item.NowPlaying || item.PlayedAt <= 0 {
 			continue
 		}
 
-		playedAt, err := t.PlayedAt()
-		if err != nil {
-			continue
+		canonicalTitle := item.Track
+		if s.alias != nil {
+			canonicalTitle = s.alias.ResolveTrackTitle(item.Artist, item.Track)
 		}
-
-		canonicalTitle := s.alias.ResolveTrackTitle(t.Artist.Text, t.Name)
 
 		scrobbles = append(scrobbles, model.NewScrobble(
 			canonicalTitle,
-			t.Artist.Text,
-			t.Album.Text,
-			playedAt,
+			item.Artist,
+			item.Album,
+			time.Unix(item.PlayedAt, 0),
 		))
 	}
 

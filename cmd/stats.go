@@ -19,23 +19,23 @@ var (
 
 var statsCmd = &cobra.Command{
 	Use:   "stats",
-	Short: "Menampilkan statistik agregasi scrobble",
-	Long: `Menampilkan ringkasan total scrobbles, library unik, waktu putar (aktual/estimasi),
-serta kebiasaan mendengarkan (rata-rata harian, hari tersibuk, jam puncak, dan repeat ratio).
-Mendukung rentang custom via --from dan --to, atau preset via --day, --week, --month, dan --year.
-Jika tidak ada flag yang diberikan, statistik akan dihitung untuk sepanjang waktu (all-time).`,
+	Short: "Display aggregated scrobble listening statistics",
+	Long: `Display a summary of total scrobbles, unique library counts, listening time (actual/estimated),
+and listening habits (daily average, peak day, peak hour, and repeat ratio).
+Supports custom ranges via --from and --to, or presets via --day, --week, --month, and --year.
+Without flags, statistics are calculated across all-time history.`,
 	RunE: runStats,
 }
 
 func init() {
 	rootCmd.AddCommand(statsCmd)
 
-	statsCmd.Flags().StringVar(&statsFrom, "from", "", "Batas awal tanggal (format: YYYY-MM-DD)")
-	statsCmd.Flags().StringVar(&statsTo, "to", "", "Batas akhir tanggal (format: YYYY-MM-DD)")
-	statsCmd.Flags().BoolVar(&statsDay, "day", false, "Statistik hari ini")
-	statsCmd.Flags().BoolVar(&statsWeek, "week", false, "Statistik 7 hari terakhir")
-	statsCmd.Flags().BoolVar(&statsMonth, "month", false, "Statistik bulan berjalan (sejak tgl 1)")
-	statsCmd.Flags().BoolVar(&statsYear, "year", false, "Statistik tahun berjalan (sejak 1 Jan)")
+	statsCmd.Flags().StringVar(&statsFrom, "from", "", "Start date boundary (format: YYYY-MM-DD)")
+	statsCmd.Flags().StringVar(&statsTo, "to", "", "End date boundary (format: YYYY-MM-DD)")
+	statsCmd.Flags().BoolVar(&statsDay, "day", false, "Today's statistics")
+	statsCmd.Flags().BoolVar(&statsWeek, "week", false, "Last 7 days statistics")
+	statsCmd.Flags().BoolVar(&statsMonth, "month", false, "Current month statistics (since the 1st)")
+	statsCmd.Flags().BoolVar(&statsYear, "year", false, "Current year statistics (since Jan 1)")
 }
 
 func runStats(cmd *cobra.Command, args []string) error {
@@ -61,8 +61,8 @@ func runStats(cmd *cobra.Command, args []string) error {
 
 	if stats.TotalScrobbles == 0 {
 		fmt.Println("=== Scrobbles Statistics ===")
-		fmt.Printf("Periode: %s\n\n", periodLabel)
-		fmt.Println("Tidak ada data scrobble pada periode ini.")
+		fmt.Printf("Period: %s\n\n", periodLabel)
+		fmt.Println("No scrobble records found for this period.")
 		return nil
 	}
 
@@ -76,22 +76,22 @@ func runStats(cmd *cobra.Command, args []string) error {
 
 	fmt.Println("=== Scrobbles Statistics ===")
 	if periodLabel == "All Time" && !stats.FirstScrobble.IsZero() {
-		fmt.Printf("Periode           : All Time (%s s.d. %s)\n\n",
+		fmt.Printf("Period            : All Time (%s to %s)\n\n",
 			stats.FirstScrobble.Format("2006-01-02"),
 			stats.LastScrobble.Format("2006-01-02"))
 	} else {
-		fmt.Printf("Periode           : %s\n\n", periodLabel)
+		fmt.Printf("Period            : %s\n\n", periodLabel)
 	}
 
 	fmt.Println("--- Overview ---")
 	fmt.Printf("Total Scrobbles   : %s\n", formatNumber(stats.TotalScrobbles))
 	if stats.ActualDurationCount == stats.TotalScrobbles {
-		fmt.Printf("Listening Time    : %.1f Jam (%.1f Hari)\n", totalHours, totalDaysListening)
+		fmt.Printf("Listening Time    : %.1f Hours (%.1f Days)\n", totalHours, totalDaysListening)
 	} else if stats.ActualDurationCount > 0 {
-		fmt.Printf("Listening Time    : ~%.1f Jam (~%.1f Hari) [%.1f%% durasi aktual]\n",
+		fmt.Printf("Listening Time    : ~%.1f Hours (~%.1f Days) [%.1f%% actual duration]\n",
 			totalHours, totalDaysListening, stats.ActualDurationRatio)
 	} else {
-		fmt.Printf("Estimated Time    : ~%.1f Jam (~%.1f Hari) [est. 3,5m/lagu]\n",
+		fmt.Printf("Estimated Time    : ~%.1f Hours (~%.1f Days) [est. 3.5m/track]\n",
 			totalHours, totalDaysListening)
 	}
 	fmt.Printf("Unique Tracks     : %s\n", formatNumber(stats.TotalTracks))
@@ -99,11 +99,11 @@ func runStats(cmd *cobra.Command, args []string) error {
 	fmt.Printf("Unique Albums     : %s\n\n", formatNumber(stats.TotalAlbums))
 
 	fmt.Println("--- Listening Habit ---")
-	fmt.Printf("Avg / Active Day  : %.1f scrobbles/hari\n", stats.AvgPerDay)
+	fmt.Printf("Avg / Active Day  : %.1f scrobbles/day\n", stats.AvgPerDay)
 	if stats.TotalDays > 1 {
-		fmt.Printf("Active Days       : %d / %d hari (%.1f%%)\n", stats.ActiveDays, stats.TotalDays, activeRatio)
+		fmt.Printf("Active Days       : %d / %d days (%.1f%%)\n", stats.ActiveDays, stats.TotalDays, activeRatio)
 	} else {
-		fmt.Printf("Active Days       : %d hari\n", stats.ActiveDays)
+		fmt.Printf("Active Days       : %d day\n", stats.ActiveDays)
 	}
 
 	if stats.PeakDayDate != "" {

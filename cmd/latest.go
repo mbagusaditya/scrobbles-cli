@@ -12,10 +12,10 @@ var latestLimit int
 
 var latestCmd = &cobra.Command{
 	Use:   "latest [track|artist|album]",
-	Short: "Menampilkan riwayat entitas yang paling baru diputar",
-	Long: `Menampilkan daftar unik artist, album, atau track yang paling baru didengarkan.
-Pilih salah satu subperintah: artist, album, atau track.
-Jika dipanggil tanpa subperintah, default akan menampilkan track lagu terbaru.`,
+	Short: "Display most recently played entities",
+	Long: `Display distinct recently played artists, albums, or tracks.
+Choose one of the subcommands: artist, album, or track.
+Defaults to displaying the latest tracks when invoked without a subcommand.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runLatest(cmd, "Track")
 	},
@@ -23,7 +23,7 @@ Jika dipanggil tanpa subperintah, default akan menampilkan track lagu terbaru.`,
 
 var latestTrackCmd = &cobra.Command{
 	Use:   "track",
-	Short: "Menampilkan daftar track lagu terakhir yang didengarkan",
+	Short: "Display most recently played tracks",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runLatest(cmd, "Track")
 	},
@@ -31,7 +31,7 @@ var latestTrackCmd = &cobra.Command{
 
 var latestArtistCmd = &cobra.Command{
 	Use:   "artist",
-	Short: "Menampilkan daftar artist terakhir yang didengarkan",
+	Short: "Display most recently played artists",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runLatest(cmd, "Artist")
 	},
@@ -39,7 +39,7 @@ var latestArtistCmd = &cobra.Command{
 
 var latestAlbumCmd = &cobra.Command{
 	Use:   "album",
-	Short: "Menampilkan daftar album terakhir yang didengarkan",
+	Short: "Display most recently played albums",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runLatest(cmd, "Album")
 	},
@@ -51,7 +51,7 @@ func init() {
 	latestCmd.AddCommand(latestArtistCmd)
 	latestCmd.AddCommand(latestAlbumCmd)
 
-	latestCmd.PersistentFlags().IntVarP(&latestLimit, "limit", "n", 10, "Jumlah data yang ditampilkan (default 10, max 100)")
+	latestCmd.PersistentFlags().IntVarP(&latestLimit, "limit", "n", 10, "Number of entries to display (default 10, max 100)")
 }
 
 func runLatest(cmd *cobra.Command, targetType string) error {
@@ -78,7 +78,7 @@ func runLatest(cmd *cobra.Command, targetType string) error {
 	}
 
 	if len(items) == 0 {
-		fmt.Println("Belum ada riwayat scrobble di database.")
+		fmt.Println("No scrobble history found in the database.")
 		return nil
 	}
 

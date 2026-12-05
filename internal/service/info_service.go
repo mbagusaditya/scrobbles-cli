@@ -3,34 +3,33 @@ package service
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 
-	"github.com/mbagusaditya/scrobbles-cli/internal/lastfm"
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/provider"
 	"github.com/mbagusaditya/scrobbles-cli/internal/repository"
 )
 
-// InfoService menggabungkan metadata publik dari Last.fm dengan statistik riwayat personal.
+// InfoService combines public catalog metadata from a MetadataProvider with local listening statistics.
 type InfoService struct {
-	repo   repository.InfoRepository
-	client *lastfm.Client
-	alias  *AliasService
+	repo     repository.InfoRepository
+	metadata provider.MetadataProvider
+	alias    *AliasService
 }
 
-func NewInfoService(repo repository.InfoRepository, client *lastfm.Client, alias *AliasService) *InfoService {
+func NewInfoService(repo repository.InfoRepository, metadata provider.MetadataProvider, alias *AliasService) *InfoService {
 	return &InfoService{
-		repo:   repo,
-		client: client,
-		alias:  alias,
+		repo:     repo,
+		metadata: metadata,
+		alias:    alias,
 	}
 }
 
-// GetArtistInfo mengambil detail artist dari repository lokal dan Last.fm API.
+// GetArtistInfo retrieves artist statistics from the local repository enriched with public catalog metadata.
 func (s *InfoService) GetArtistInfo(ctx context.Context, filter model.InfoFilter) (*model.EntityInfoResult, error) {
 	artistName := strings.TrimSpace(filter.Query)
 	if artistName == "" {
-		return nil, fmt.Errorf("nama artis tidak boleh kosong")
+		return nil, fmt.Errorf("artist name cannot be empty")
 	}
 
 	stat, err := s.repo.GetArtistPlayStats(ctx, artistName, filter.From, filter.To)
@@ -40,20 +39,22 @@ func (s *InfoService) GetArtistInfo(ctx context.Context, filter model.InfoFilter
 
 	res := buildBaseInfoResult("Artist", artistName, "", stat)
 
-	if apiResp, err := s.client.GetArtistInfo(ctx, artistName); err == nil && apiResp != nil {
-		applyArtistAPIInfo(res, apiResp)
+	if s.metadata != nil {
+		if apiInfo, err := s.metadata.GetArtistInfo(ctx, artistName); err == nil {
+			applyArtistMetadata(res, apiInfo)
+		}
 	}
 
 	return res, nil
 }
 
-// GetTrackInfo mengambil detail track, mendukung resolusi alias dan deteksi artis otomatis.
+// GetTrackInfo retrieves track statistics and metadata, supporting alias expansion and automatic artist detection.
 func (s *InfoService) GetTrackInfo(ctx context.Context, filter model.InfoFilter) (*model.EntityInfoResult, error) {
 	rawQuery := strings.TrimSpace(filter.Query)
 	artistName := strings.TrimSpace(filter.Artist)
 
 	if rawQuery == "" {
-		return nil, fmt.Errorf("nama track tidak boleh kosong")
+		return nil, fmt.Errorf("track name cannot be empty")
 	}
 
 	canonicalTitle, titleVariants := s.expandTrackVariants(artistName, rawQuery)
@@ -63,13 +64,12 @@ func (s *InfoService) GetTrackInfo(ctx context.Context, filter model.InfoFilter)
 		if err != nil {
 			return nil, err
 		}
-		detected, err := pickSingleArtist("lagu", canonicalTitle, candidates)
+		detected, err := pickSingleArtist("track", canonicalTitle, candidates)
 		if err != nil {
 			return nil, err
 		}
 		artistName = detected
 
-		// Perbarui varian setelah artis teridentifikasi spesifik
 		if artistName != "" {
 			canonicalTitle, titleVariants = s.expandTrackVariants(artistName, rawQuery)
 		}
@@ -82,22 +82,22 @@ func (s *InfoService) GetTrackInfo(ctx context.Context, filter model.InfoFilter)
 
 	res := buildBaseInfoResult("Track", canonicalTitle, artistName, stat)
 
-	if artistName != "" {
-		if apiResp, err := s.client.GetTrackInfo(ctx, artistName, canonicalTitle); err == nil && apiResp != nil {
-			applyTrackAPIInfo(res, apiResp)
+	if artistName != "" && s.metadata != nil {
+		if apiInfo, err := s.metadata.GetTrackInfo(ctx, artistName, canonicalTitle); err == nil {
+			applyTrackMetadata(res, apiInfo)
 		}
 	}
 
 	return res, nil
 }
 
-// GetAlbumInfo mengambil detail album beserta statistik putar personalnya.
+// GetAlbumInfo retrieves album statistics and public catalog metadata.
 func (s *InfoService) GetAlbumInfo(ctx context.Context, filter model.InfoFilter) (*model.EntityInfoResult, error) {
 	albumName := strings.TrimSpace(filter.Query)
 	artistName := strings.TrimSpace(filter.Artist)
 
 	if albumName == "" {
-		return nil, fmt.Errorf("nama album tidak boleh kosong")
+		return nil, fmt.Errorf("album name cannot be empty")
 	}
 
 	if artistName == "" {
@@ -119,9 +119,9 @@ func (s *InfoService) GetAlbumInfo(ctx context.Context, filter model.InfoFilter)
 
 	res := buildBaseInfoResult("Album", albumName, artistName, stat)
 
-	if artistName != "" {
-		if apiResp, err := s.client.GetAlbumInfo(ctx, artistName, albumName); err == nil && apiResp != nil {
-			applyAlbumAPIInfo(res, apiResp)
+	if artistName != "" && s.metadata != nil {
+		if apiInfo, err := s.metadata.GetAlbumInfo(ctx, artistName, albumName); err == nil {
+			applyAlbumMetadata(res, apiInfo)
 		}
 	}
 
@@ -141,7 +141,7 @@ func pickSingleArtist(entityLabel, entityName string, candidates []string) (stri
 		return "", nil
 	}
 	if len(candidates) > 1 {
-		return "", fmt.Errorf("ditemukan %d artis berbeda untuk %s %q (%s). Mohon spesifikasikan artis dengan flag --artist",
+		return "", fmt.Errorf("found %d different artists for %s %q (%s); please specify one using --artist",
 			len(candidates), entityLabel, entityName, strings.Join(candidates, ", "))
 	}
 	return candidates[0], nil
@@ -165,35 +165,27 @@ func buildBaseInfoResult(entityType, name, artist string, stat *repository.Entit
 	}
 }
 
-func applyArtistAPIInfo(res *model.EntityInfoResult, apiResp *lastfm.ArtistInfoResponse) {
-	res.GlobalListeners, _ = strconv.Atoi(apiResp.Artist.Stats.Listeners)
-	res.GlobalPlaycount, _ = strconv.Atoi(apiResp.Artist.Stats.Playcount)
-	for _, tag := range apiResp.Artist.Tags.Tag {
-		res.Tags = append(res.Tags, tag.Name)
-	}
-	res.BioOrSummary = cleanWikiSummary(apiResp.Artist.Bio.Summary)
+func applyArtistMetadata(res *model.EntityInfoResult, info model.ArtistInfo) {
+	res.GlobalListeners = int(info.Listeners)
+	res.GlobalPlaycount = int(info.Playcount)
+	res.Tags = append(res.Tags, info.Tags...)
+	res.BioOrSummary = cleanWikiSummary(info.Bio)
 }
 
-func applyTrackAPIInfo(res *model.EntityInfoResult, apiResp *lastfm.TrackInfoResponse) {
-	res.GlobalListeners, _ = strconv.Atoi(apiResp.Track.Listeners)
-	res.GlobalPlaycount, _ = strconv.Atoi(apiResp.Track.Playcount)
-	durMs, _ := strconv.Atoi(apiResp.Track.Duration)
-	res.DurationSec = durMs / 1000
-	res.Album = apiResp.Track.Album.Title
-
-	for _, tag := range apiResp.Track.TopTags.Tag {
-		res.Tags = append(res.Tags, tag.Name)
-	}
-	res.BioOrSummary = cleanWikiSummary(apiResp.Track.Wiki.Summary)
+func applyTrackMetadata(res *model.EntityInfoResult, info model.TrackInfo) {
+	res.GlobalListeners = int(info.Listeners)
+	res.GlobalPlaycount = int(info.Playcount)
+	res.DurationSec = int(info.DurationMs / 1000)
+	res.Album = info.Album
+	res.Tags = append(res.Tags, info.Tags...)
+	res.BioOrSummary = cleanWikiSummary(info.Summary)
 }
 
-func applyAlbumAPIInfo(res *model.EntityInfoResult, apiResp *lastfm.AlbumInfoResponse) {
-	res.GlobalListeners, _ = strconv.Atoi(apiResp.Album.Listeners)
-	res.GlobalPlaycount, _ = strconv.Atoi(apiResp.Album.Playcount)
-	for _, tag := range apiResp.Album.Tags.Tag {
-		res.Tags = append(res.Tags, tag.Name)
-	}
-	res.BioOrSummary = cleanWikiSummary(apiResp.Album.Wiki.Summary)
+func applyAlbumMetadata(res *model.EntityInfoResult, info model.AlbumInfo) {
+	res.GlobalListeners = int(info.Listeners)
+	res.GlobalPlaycount = int(info.Playcount)
+	res.Tags = append(res.Tags, info.Tags...)
+	res.BioOrSummary = cleanWikiSummary(info.Summary)
 }
 
 func cleanWikiSummary(summary string) string {

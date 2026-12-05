@@ -2,12 +2,12 @@ package service
 
 import (
 	"context"
-	"strconv"
+	"fmt"
 	"strings"
 	"time"
 
-	"github.com/mbagusaditya/scrobbles-cli/internal/lastfm"
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/provider"
 	"github.com/mbagusaditya/scrobbles-cli/internal/repository"
 )
 
@@ -19,30 +19,30 @@ const (
 type ResolveProgressFunc func(p model.ResolveProgress)
 type DurationProgressFunc func(p model.DurationProgress)
 
-// ResolverService mengorkestrasi penautan scrobble mentah ke tabel master
-// serta pengayaan metadata durasi lagu dari Last.fm.
+// ResolverService orchestrates linking raw scrobbles to master artist/track records
+// and enriching missing track durations via a MetadataProvider.
 type ResolverService struct {
 	resolverRepo repository.ResolverRepository
 	trackRepo    repository.TrackRepository
-	client       *lastfm.Client
+	metadata     provider.MetadataProvider
 	alias        *AliasService
 }
 
 func NewResolverService(
 	resolverRepo repository.ResolverRepository,
 	trackRepo repository.TrackRepository,
-	client *lastfm.Client,
+	metadata provider.MetadataProvider,
 	alias *AliasService,
 ) *ResolverService {
 	return &ResolverService{
 		resolverRepo: resolverRepo,
 		trackRepo:    trackRepo,
-		client:       client,
+		metadata:     metadata,
 		alias:        alias,
 	}
 }
 
-// ResolveUnlinkedScrobbles memproses scrobble yang track_id-nya masih NULL per batch transaksi.
+// ResolveUnlinkedScrobbles links scrobble logs whose track_id is NULL in transactional batches.
 func (s *ResolverService) ResolveUnlinkedScrobbles(ctx context.Context, batchSize int, onProgress ResolveProgressFunc) (*model.ResolveResult, error) {
 	if batchSize <= 0 {
 		batchSize = defaultResolveBatchSize
@@ -95,9 +95,13 @@ func (s *ResolverService) ResolveUnlinkedScrobbles(ctx context.Context, batchSiz
 	return result, nil
 }
 
-// SyncTrackDurations mengambil durasi lagu aktual dari Last.fm (track.getInfo)
-// untuk semua track yang kolom duration_ms-nya masih kosong.
+// SyncTrackDurations fetches track durations from the MetadataProvider
+// for all master tracks whose duration_ms column is currently NULL.
 func (s *ResolverService) SyncTrackDurations(ctx context.Context, onProgress DurationProgressFunc) (*model.DurationSyncResult, error) {
+	if s.metadata == nil {
+		return nil, fmt.Errorf("%w: no metadata provider configured for duration lookup", provider.ErrInvalidConfig)
+	}
+
 	targets, err := s.trackRepo.FetchMissingDurations(ctx)
 	if err != nil {
 		return nil, err
@@ -177,11 +181,9 @@ func (s *ResolverService) buildInitialDurationCache(ctx context.Context) map[str
 func (s *ResolverService) fetchDurationFromAPI(ctx context.Context, artist, canonicalTitle string) (int64, error) {
 	var durationMs int64
 
-	info, err := s.client.GetTrackInfo(ctx, artist, canonicalTitle)
-	if err == nil && info != nil && info.Track.Duration != "" {
-		if parsed, parseErr := strconv.ParseInt(strings.TrimSpace(info.Track.Duration), 10, 64); parseErr == nil && parsed > 0 {
-			durationMs = parsed
-		}
+	info, err := s.metadata.GetTrackInfo(ctx, artist, canonicalTitle)
+	if err == nil && info.DurationMs > 0 {
+		durationMs = info.DurationMs
 	}
 
 	select {

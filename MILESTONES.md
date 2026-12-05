@@ -3,26 +3,28 @@
 ## Development Principles
 
 - **Local-First:** Keep local data accessible and make remote synchronization explicit.
-- **Separation of Concerns:** Maintain clear boundaries between commands, services, repositories, and models.
+- **Provider-Agnostic Domain:** Isolate external scrobble/metadata APIs behind clean provider interfaces.
+- **Separation of Concerns:** Maintain clear boundaries between commands, services, repositories, providers, and models.
 - **Data Accuracy:** Prefer actual listening data over estimates whenever possible.
-- **Performance:** Avoid unnecessary API calls and database queries.
+- **Performance:** Avoid unnecessary API calls, full table scans, and N+1 database queries.
 - **Consistency:** Maintain predictable command behavior, output formatting, and terminology.
 - **Meaningful Analytics:** Provide listening insights that are useful beyond basic scrobble counts.
 
 ## Development Timeline
 
-| Version | Milestone                                      | Status      |
-| ------- | ---------------------------------------------- | ----------- |
-| v1.0.0  | Initial Release                                | Completed   |
-| v1.1.0  | XDG Base Directory Support                     | Completed   |
-| v1.2.0  | Artist, Album, and Latest Scrobbles            | Completed   |
-| v1.3.0  | Track Statistics and Command Improvements      | Completed   |
-| v1.4.0  | Listening Statistics and Background Sync       | Completed   |
-| v1.5.0  | Library Browser and Information                | Completed   |
-| v1.6.0  | Data Accuracy and Architecture Improvements    | Completed   |
-| v1.7.0  | Local-First Architecture                       | Completed   |
-| v1.8.0  | Retrospective Music Wrapped                    | Completed   |
-| v2.0.0  | ListenBrainz Migration, CLI Config, English UI | In Progress |
+| Version | Milestone                                                   | Status    |
+| ------- | ----------------------------------------------------------- | --------- |
+| v1.0.0  | Initial Release                                             | Completed |
+| v1.1.0  | XDG Base Directory Support                                  | Completed |
+| v1.2.0  | Artist, Album, and Latest Scrobbles                         | Completed |
+| v1.3.0  | Track Statistics and Command Improvements                   | Completed |
+| v1.4.0  | Listening Statistics and Background Sync                    | Completed |
+| v1.5.0  | Library Browser and Information                             | Completed |
+| v1.6.0  | Data Accuracy and Architecture Improvements                 | Completed |
+| v1.7.0  | Local-First Architecture                                    | Completed |
+| v1.8.0  | Retrospective Music Wrapped                                 | Completed |
+| v2.0.0  | Multi-Provider Migration, CLI Config, Backfill & English UI | Completed |
+| v2.1.0  | Relative Date Range Presets                                 | Planned   |
 
 ## Release History
 
@@ -80,19 +82,19 @@
 - Added the `wrapped` command with `--year` and `--month` calendar filters.
 - **v1.8.1:** Added listening rhythm, taste rotation, listener archetypes, calendar/monthly timeline visualizations, JSON export, default top-10 podiums, and English output labels.
 
-## Current Development
+### v2.0.0 — Multi-Provider Migration, CLI Config, Backfill & English UI
 
-### v2.0.0 — ListenBrainz Migration, CLI Config & Full English UI
+- **Multi-Provider Architecture (`internal/provider`):** Decoupled external API clients behind `ScrobbleProvider` and `MetadataProvider` interfaces, supporting **ListenBrainz** (new default), **teal.fm** (AT Protocol), and **Last.fm** (legacy sync + fallback metadata/duration lookup).
+- **XDG JSON Configuration (`scrobbles config`):** Migrated primary configuration to `~/.config/scrobbles/config.json` with `.env` override/migration support and interactive CLI management (`config`, `config set`).
+- **Fingerprint-Diff Backfill (`scrobbles db push|pull --backfill`):** Added composite fingerprint set-difference replication (`played_at`, `raw_artist`, `raw_title`) with chunked tuple lookups and Scoped Master Sync to repair out-of-order historical gaps without full database transfers.
+- **Full English UI & Standardization:** Standardized all CLI descriptions, prompts, progress logs, error messages, and documentation in English.
 
-Migrating the default scrobble sync provider to ListenBrainz following Last.fm's Pro-only API restriction on `user.getRecentTracks`, while standardizing configuration and English localization across the entire CLI.
+## Planned Roadmap
 
-Planned features:
+### v2.1.0 — Relative Date Range Presets
 
-- **ListenBrainz Integration:** Implement a ListenBrainz API client normalized to the existing internal scrobble domain models, set as the default sync provider.
-- **Legacy Last.fm Support:** Retain Last.fm as an optional provider with explicit warnings regarding Last.fm Pro subscription requirements for scrobble history fetching.
-- **CLI Configuration Management:** Introduce `scrobbles config` (e.g., `source=LISTENBRAINZ|LASTFM`) to manage provider selection and settings directly from the terminal.
-- **Full English UI & Standardization:** Standardize all CLI commands, prompts, error messages, and documentation in English.
+- Add named relative period flags (`--yesterday`, `--last-week`, `--last-month`, `--last-year`) and dynamic relative offsets (`--last <N>d/w/m`) across `sync`, `stats`, and `top`.
 
 ---
 
-_Last updated: December 2, 2026_
+_Last updated: December 5, 2026_
