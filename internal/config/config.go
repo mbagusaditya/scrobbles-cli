@@ -23,6 +23,11 @@ type TealFMConfig struct {
 	PDSURL     string `json:"pds_url"`
 }
 
+type RockskyConfig struct {
+	Identifier string `json:"identifier"`
+	PDSURL     string `json:"pds_url"`
+}
+
 type LastFMConfig struct {
 	Username     string `json:"username"`
 	APIKey       string `json:"api_key"`
@@ -33,6 +38,7 @@ type FileConfig struct {
 	Source       string             `json:"source"`
 	ListenBrainz ListenBrainzConfig `json:"listenbrainz"`
 	TealFM       TealFMConfig       `json:"tealfm"`
+	Rocksky      RockskyConfig      `json:"rocksky"`
 	LastFM       LastFMConfig       `json:"lastfm"`
 }
 
@@ -45,6 +51,7 @@ type Config struct {
 	Source       string
 	ListenBrainz ListenBrainzConfig
 	TealFM       TealFMConfig
+	Rocksky      RockskyConfig
 	LastFM       LastFMConfig
 }
 
@@ -85,6 +92,7 @@ func Load() (*Config, error) {
 		Source:            strings.ToUpper(strings.TrimSpace(fileCfg.Source)),
 		ListenBrainz:      fileCfg.ListenBrainz,
 		TealFM:            fileCfg.TealFM,
+		Rocksky:           fileCfg.Rocksky,
 		LastFM:            fileCfg.LastFM,
 	}
 
@@ -145,6 +153,7 @@ func (c *Config) Save() error {
 		Source:       strings.ToUpper(strings.TrimSpace(c.Source)),
 		ListenBrainz: c.ListenBrainz,
 		TealFM:       c.TealFM,
+		Rocksky:      c.Rocksky,
 		LastFM:       c.LastFM,
 	}
 
@@ -169,10 +178,10 @@ func (c *Config) Set(key, value string) error {
 	case "source", "scrobble_source":
 		upper := strings.ToUpper(val)
 		switch upper {
-		case provider.SourceListenBrainz, provider.SourceTealFM, provider.SourceLastFM:
+		case provider.SourceListenBrainz, provider.SourceTealFM, provider.SourceRocksky, provider.SourceLastFM:
 			c.Source = upper
 		default:
-			return fmt.Errorf("unsupported source %q (valid options: LISTENBRAINZ, TEALFM, LASTFM)", value)
+			return fmt.Errorf("unsupported source %q (valid options: LISTENBRAINZ, TEALFM, ROCKSKY, LASTFM)", value)
 		}
 	case "listenbrainz.username", "listenbrainz_username":
 		c.ListenBrainz.Username = val
@@ -182,6 +191,10 @@ func (c *Config) Set(key, value string) error {
 		c.TealFM.Identifier = val
 	case "tealfm.pds_url", "tealfm_pds_url":
 		c.TealFM.PDSURL = val
+	case "rocksky.identifier", "rocksky_identifier":
+		c.Rocksky.Identifier = val
+	case "rocksky.pds_url", "rocksky_pds_url":
+		c.Rocksky.PDSURL = val
 	case "lastfm.username", "lastfm_username":
 		c.LastFM.Username = val
 	case "lastfm.api_key", "lastfm_api_key":
@@ -227,6 +240,12 @@ func applyEnvFallbacks(cfg *Config) {
 	}
 	if cfg.TealFM.PDSURL == "" {
 		cfg.TealFM.PDSURL = strings.TrimSpace(os.Getenv("TEALFM_PDS_URL"))
+	}
+	if cfg.Rocksky.Identifier == "" {
+		cfg.Rocksky.Identifier = strings.TrimSpace(os.Getenv("ROCKSKY_IDENTIFIER"))
+	}
+	if cfg.Rocksky.PDSURL == "" {
+		cfg.Rocksky.PDSURL = strings.TrimSpace(os.Getenv("ROCKSKY_PDS_URL"))
 	}
 	if cfg.LastFM.Username == "" {
 		cfg.LastFM.Username = strings.TrimSpace(os.Getenv("LASTFM_USERNAME"))

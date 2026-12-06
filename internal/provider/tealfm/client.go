@@ -4,51 +4,36 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
 	"github.com/mbagusaditya/scrobbles-cli/internal/provider"
+	"github.com/mbagusaditya/scrobbles-cli/internal/provider/atproto"
 )
 
 const (
-	defaultFallbackPDS = "https://bsky.social"
-	plcDirectoryURL    = "https://plc.directory"
-	collectionV1       = "fm.teal.feed.play"
-	collectionAlpha    = "fm.teal.alpha.feed.play"
-	cursorPrefixV1     = "v1:"
-	cursorPrefixAlpha  = "alpha:"
-	defaultPageLimit   = 100
-	maxPageLimit       = 100
-	userAgent          = "scrobbles-cli/2.0.0 (https://github.com/mbagusaditya/scrobbles-cli)"
+	collectionV1      = "fm.teal.feed.play"
+	collectionAlpha   = "fm.teal.alpha.feed.play"
+	cursorPrefixV1    = "v1:"
+	cursorPrefixAlpha = "alpha:"
+	defaultPageLimit  = 100
+	maxPageLimit      = 100
 )
 
 var _ provider.ScrobbleProvider = (*Client)(nil)
 
 // Client implements provider.ScrobbleProvider by reading public ATProto records from a user's PDS.
 type Client struct {
-	identifier    string
-	configuredPDS string
-	httpClient    *http.Client
-
-	mu          sync.Mutex
-	resolvedDID string
-	resolvedPDS string
+	identifier string
+	resolver   *atproto.IdentityResolver
 }
 
 // NewClient constructs a teal.fm ATProto provider client.
 func NewClient(identifier, pdsURL string, httpClient *http.Client) *Client {
-	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 20 * time.Second}
-	}
 	return &Client{
-		identifier:    strings.TrimSpace(identifier),
-		configuredPDS: strings.TrimRight(strings.TrimSpace(pdsURL), "/"),
-		httpClient:    httpClient,
+		identifier: strings.TrimSpace(identifier),
+		resolver:   atproto.NewIdentityResolver(identifier, pdsURL, httpClient),
 	}
 }
 
@@ -63,11 +48,6 @@ func (c *Client) FetchRecent(ctx context.Context, opts model.FetchOptions) (mode
 		return model.ScrobblePage{}, fmt.Errorf("%w: teal.fm handle or DID identifier is required", provider.ErrInvalidConfig)
 	}
 
-	did, pdsURL, err := c.resolveIdentity(ctx)
-	if err != nil {
-		return model.ScrobblePage{}, err
-	}
-
 	collection, rawCursor := parseCursor(opts.Cursor)
 
 	limit := opts.Limit
@@ -75,43 +55,16 @@ func (c *Client) FetchRecent(ctx context.Context, opts model.FetchOptions) (mode
 		limit = defaultPageLimit
 	}
 
-	u, err := url.Parse(pdsURL + "/xrpc/com.atproto.repo.listRecords")
+	statusCode, body, err := c.resolver.ListRecords(ctx, collection, rawCursor, limit)
 	if err != nil {
-		return model.ScrobblePage{}, fmt.Errorf("parse teal.fm PDS url: %w", err)
+		return model.ScrobblePage{}, fmt.Errorf("teal.fm %w", err)
 	}
 
-	q := u.Query()
-	q.Set("repo", did)
-	q.Set("collection", collection)
-	q.Set("limit", fmt.Sprintf("%d", limit))
-	if rawCursor != "" {
-		q.Set("cursor", rawCursor)
-	}
-	u.RawQuery = q.Encode()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return model.ScrobblePage{}, fmt.Errorf("create teal.fm listRecords request: %w", err)
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", userAgent)
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return model.ScrobblePage{}, fmt.Errorf("teal.fm listRecords request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return model.ScrobblePage{}, fmt.Errorf("read teal.fm response: %w", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		if resp.StatusCode == http.StatusBadRequest && collection == collectionAlpha {
+	if statusCode != http.StatusOK {
+		if statusCode == http.StatusBadRequest && collection == collectionAlpha {
 			return model.ScrobblePage{Items: nil, NextCursor: "", HasMore: false}, nil
 		}
-		return model.ScrobblePage{}, fmt.Errorf("teal.fm PDS error (status %d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return model.ScrobblePage{}, fmt.Errorf("teal.fm PDS error (status %d): %s", statusCode, strings.TrimSpace(string(body)))
 	}
 
 	var payload listRecordsResponse
@@ -123,7 +76,7 @@ func (c *Client) FetchRecent(ctx context.Context, opts model.FetchOptions) (mode
 	reachedLowerBound := false
 
 	for _, rec := range payload.Records {
-		playedAt := parseRecordTimestamp(rec.Value.PlayedTime, rec.Value.CreatedAt)
+		playedAt := atproto.ParseTimestamp(rec.Value.PlayedTime, rec.Value.CreatedAt)
 		if playedAt <= 0 {
 			continue
 		}
@@ -173,118 +126,6 @@ func (c *Client) FetchRecent(ctx context.Context, opts model.FetchOptions) (mode
 	}, nil
 }
 
-func (c *Client) resolveIdentity(ctx context.Context) (string, string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if c.resolvedDID != "" && c.resolvedPDS != "" {
-		return c.resolvedDID, c.resolvedPDS, nil
-	}
-
-	did := c.identifier
-	if !strings.HasPrefix(did, "did:") {
-		lookupBase := c.configuredPDS
-		if lookupBase == "" {
-			lookupBase = defaultFallbackPDS
-		}
-
-		u, err := url.Parse(lookupBase + "/xrpc/com.atproto.identity.resolveHandle")
-		if err != nil {
-			return "", "", fmt.Errorf("parse resolveHandle url: %w", err)
-		}
-		q := u.Query()
-		q.Set("handle", c.identifier)
-		u.RawQuery = q.Encode()
-
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-		if err != nil {
-			return "", "", fmt.Errorf("create resolveHandle request: %w", err)
-		}
-		req.Header.Set("Accept", "application/json")
-		req.Header.Set("User-Agent", userAgent)
-
-		resp, err := c.httpClient.Do(req)
-		if err != nil {
-			return "", "", fmt.Errorf("resolveHandle request failed: %w", err)
-		}
-		defer resp.Body.Close()
-
-		body, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return "", "", fmt.Errorf("read resolveHandle response: %w", err)
-		}
-		if resp.StatusCode != http.StatusOK {
-			return "", "", fmt.Errorf("failed to resolve ATProto handle %q (status %d): %s", c.identifier, resp.StatusCode, strings.TrimSpace(string(body)))
-		}
-
-		var out struct {
-			DID string `json:"did"`
-		}
-		if err := json.Unmarshal(body, &out); err != nil || out.DID == "" {
-			return "", "", fmt.Errorf("invalid resolveHandle response for %q", c.identifier)
-		}
-		did = out.DID
-	}
-
-	pds := c.configuredPDS
-	if pds == "" {
-		discovered, err := c.discoverPDSFromDID(ctx, did)
-		if err != nil {
-			pds = defaultFallbackPDS
-		} else {
-			pds = discovered
-		}
-	}
-
-	c.resolvedDID = did
-	c.resolvedPDS = strings.TrimRight(pds, "/")
-	return c.resolvedDID, c.resolvedPDS, nil
-}
-
-func (c *Client) discoverPDSFromDID(ctx context.Context, did string) (string, error) {
-	if !strings.HasPrefix(did, "did:plc:") {
-		return "", fmt.Errorf("unsupported DID method for PLC lookup: %s", did)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, plcDirectoryURL+"/"+url.PathEscape(did), nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", userAgent)
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("plc directory status %d", resp.StatusCode)
-	}
-
-	var doc struct {
-		Service []struct {
-			ID              string `json:"id"`
-			Type            string `json:"type"`
-			ServiceEndpoint string `json:"serviceEndpoint"`
-		} `json:"service"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
-		return "", err
-	}
-
-	for _, svc := range doc.Service {
-		if svc.ID == "#atproto_pds" || svc.Type == "AtprotoPersonalDataServer" {
-			if svc.ServiceEndpoint != "" {
-				return svc.ServiceEndpoint, nil
-			}
-		}
-	}
-
-	return "", fmt.Errorf("no #atproto_pds service endpoint found in DID document")
-}
-
 func parseCursor(cursor string) (collection, rawCursor string) {
 	switch {
 	case strings.HasPrefix(cursor, cursorPrefixAlpha):
@@ -324,22 +165,6 @@ func formatArtists(artists []playArtist, legacyArtist string) string {
 		}
 	}
 	return strings.TrimSpace(legacyArtist)
-}
-
-func parseRecordTimestamp(playedTime, createdAt string) int64 {
-	for _, candidate := range []string{playedTime, createdAt} {
-		candidate = strings.TrimSpace(candidate)
-		if candidate == "" {
-			continue
-		}
-		if t, err := time.Parse(time.RFC3339Nano, candidate); err == nil {
-			return t.Unix()
-		}
-		if t, err := time.Parse(time.RFC3339, candidate); err == nil {
-			return t.Unix()
-		}
-	}
-	return 0
 }
 
 type listRecordsResponse struct {

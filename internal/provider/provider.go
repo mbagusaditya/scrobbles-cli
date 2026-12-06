@@ -11,6 +11,7 @@ import (
 const (
 	SourceListenBrainz = "LISTENBRAINZ"
 	SourceTealFM       = "TEALFM"
+	SourceRocksky      = "ROCKSKY"
 	SourceLastFM       = "LASTFM"
 )
 
@@ -26,7 +27,7 @@ var (
 
 // ScrobbleProvider abstracts fetching paginated scrobble histories from external services.
 type ScrobbleProvider interface {
-	// Name returns the canonical identifier of the provider (e.g., LISTENBRAINZ, TEALFM, LASTFM).
+	// Name returns the canonical identifier of the provider (e.g., LISTENBRAINZ, TEALFM, ROCKSKY, LASTFM).
 	Name() string
 	// FetchRecent retrieves a single page of normalized scrobbles using cursor-based pagination.
 	FetchRecent(ctx context.Context, opts model.FetchOptions) (model.ScrobblePage, error)

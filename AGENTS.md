@@ -4,8 +4,8 @@
 
 `scrobbles-cli` is a Go CLI application for syncing, normalizing,
 enriching, and analyzing personal music listening history across
-ListenBrainz, teal.fm, and Last.fm backed by a local-first SQLite
-database with explicit Turso (libSQL) cloud replication.
+ListenBrainz, teal.fm, Rocksky, and Last.fm backed by a local-first
+SQLite database with explicit Turso (libSQL) cloud replication.
 
 - **Module:** `github.com/mbagusaditya/scrobbles-cli`
 - **Language:** Go (Cobra CLI framework)
@@ -26,7 +26,7 @@ user ──► cmd/root.go ──► specific cmd/*.go ──► App (Lazy DI) �
 ```text
 scrobbles-cli/
 ├── main.go                           # Entry point calling cmd.Execute()
-├── build.sh                          # Build script + XDG config migration (.env -> config.json)
+├── build.sh                          # Build script + XDG config sync (.env -> config.json)
 ├── cmd/
 │   ├── app.go                        # Lazy DI Container (App struct) caching DB, providers, & services
 │   ├── root.go                       # Root Cobra command & PersistentPostRunE cleanup (app.Close())
@@ -35,19 +35,19 @@ scrobbles-cli/
 │   ├── db.go                         # Explicit SQLite <-> Turso replication (push, pull, status, --backfill)
 │   ├── error.go                      # User-facing error translation & formatting
 │   ├── format.go                     # Column alignment & thousand-separator formatting helpers
-│   ├── helper.go                     # Date/period range parsers & pagination limit normalizers
+│   ├── helper.go                     # Date range builder (--date), relative presets, clipboard & pagination helpers
 │   ├── history.go                    # Chronological scrobble playback logs
 │   ├── info.go                       # Entity metadata + personal play statistics
 │   ├── latest.go                     # Most recently played artists, albums, and tracks
 │   ├── list.go                       # Unique catalog browser (artists/albums/tracks, A-Z)
 │   ├── resolve.go                    # Entity linking (scrobble_logs -> artists/tracks) & duration sync
 │   ├── stats.go                      # Listening summary, duration totals, peak day/hour, repeat ratio
-│   ├── sync.go                       # Multi-provider scrobble ingestion (ListenBrainz, teal.fm, Last.fm)
+│   ├── sync.go                       # Multi-provider scrobble ingestion (ListenBrainz, teal.fm, Rocksky, Last.fm)
 │   ├── top.go                        # Top tracks, artists, and albums leaderboard
 │   ├── version.go                    # CLI version & build metadata
-│   └── wrapped.go                    # Retrospective yearly/monthly Wrapped report & JSON export
+│   └── wrapped.go                    # Retrospective yearly/monthly/custom-range Wrapped report (--json, --copy)
 └── internal/
-    ├── config/                       # XDG config.json + .env priority loader & writer
+    ├── config/                       # XDG config.json + .env fallback loader & writer
     ├── db/                           # Database connection factory (*sql.DB for SQLite / Turso)
     ├── model/                        # Pure domain models, filters, provider DTOs, & result types
     │   ├── alias.go
@@ -64,9 +64,11 @@ scrobbles-cli/
     │   └── wrapped.go
     ├── provider/                     # External music service adapters
     │   ├── provider.go               # ScrobbleProvider & MetadataProvider interfaces
+    │   ├── atproto/                  # Shared AT Protocol handle/DID -> PDS resolver & XRPC listRecords helper
     │   ├── lastfm/                   # Last.fm API client (legacy sync + fallback metadata/duration)
     │   ├── listenbrainz/             # ListenBrainz API client (default sync + metadata lookup)
-    │   └── tealfm/                   # teal.fm AT Protocol PDS client (sync provider)
+    │   ├── rocksky/                  # Rocksky AT Protocol PDS client (`app.rocksky.scrobble`)
+    │   └── tealfm/                   # teal.fm AT Protocol PDS client (`fm.teal.feed.play` / `alpha`)
     ├── repository/                   # Unified persistence layer (*sql.DB / JSON impls)
     │   ├── alias_repository.go       # JSON file persistence for track aliases
     │   ├── info_repository.go        # Conditional CASE WHEN entity & library stats
@@ -78,7 +80,7 @@ scrobbles-cli/
     │   ├── stats_repository.go       # O(1) memory streaming row projection
     │   ├── top_repository.go         # Ranked aggregation queries
     │   ├── track_repository.go       # Master tracks metadata & duration_ms persistence
-    │   ├── wrapped_repository.go     # Yearly/monthly wrapped aggregations
+    │   ├── wrapped_repository.go     # Yearly/monthly/custom-range wrapped aggregations
     │   └── replica/                  # Batched replication SQL operations
     │       ├── repository.go         # Base Repository struct, summary, watermark, & SQL helpers
     │       ├── artist_repository.go  # Scoped artist lookup & batch upsert
@@ -104,13 +106,15 @@ scrobbles-cli/
 
 - External API integrations must implement `provider.ScrobbleProvider`
   and/or `provider.MetadataProvider` and normalize responses into
-  `internal/model` DTOs (`SyncedScrobble`, `EntityMetadata`,
-  `TrackDurationResult`).
+  `internal/model` DTOs (`ScrobbleItem`, `ArtistInfo`, `TrackInfo`,
+  `AlbumInfo`).
+- AT Protocol providers (`tealfm`, `rocksky`) must reuse
+  `internal/provider/atproto.IdentityResolver` for handle/DID
+  resolution and `com.atproto.repo.listRecords` calls rather than
+  duplicating XRPC transport logic.
 - `internal/service/` and `internal/repository/` must remain completely
-  **provider-agnostic**—never import `internal/provider/lastfm`,
-  `listenbrainz`, or `tealfm` inside service or repository packages.
-- Shared provider DTOs live in `internal/model/provider.go` to prevent
-  circular imports between `internal/provider` and sub-packages.
+  **provider-agnostic**—never import `internal/provider/*` subpackages
+  inside service or repository packages.
 
 ### 2. Unified `internal/repository/` Package
 
@@ -134,7 +138,21 @@ scrobbles-cli/
   safely closes `*sql.DB` (both local and remote Turso handles) only if
   initialized.
 
-### 4. Track Title Canonicalization (`AliasService`)
+### 4. CLI Flag, Date Range & Zero-CGO Utility Discipline (`cmd/helper.go`)
+
+- Commands that do not accept positional arguments (`sync`, `stats`,
+  `top` leaf commands, `history`, `wrapped`) must declare
+  `Args: cobra.NoArgs` so unquoted tokens (e.g. accidental trailing
+  offsets) fail fast instead of being silently ignored.
+- All period filtering (`--date`, `--from`/`--to`, current/previous
+  presets) routes through `parsePeriodRange` / `parseDateBuilder` in
+  `cmd/helper.go` with inclusive calendar boundaries.
+- System integrations such as clipboard export (`copyToClipboard`) must
+  shell out to native OS/WSL tools (`powershell.exe` with UTF-8 encoding,
+  `pbcopy`, `wl-copy`, `xclip`, `xsel`) rather than introducing CGO or
+  platform-specific GUI dependencies.
+
+### 5. Track Title Canonicalization (`AliasService`)
 
 - Track title aliases are stored locally in `aliases.json`
   (`AliasRepository`) and indexed in-memory with multi-hop cycle
@@ -150,7 +168,7 @@ scrobbles-cli/
   and sliced in memory so alias variants never split across separate
   entries.
 
-### 5. Query, Replication & Memory Discipline
+### 6. Query, Replication & Memory Discipline
 
 - **No N+1 Queries in Batches:**
   `ResolverRepository.LinkUnresolvedBatch` preloads existing `artists`
@@ -172,7 +190,7 @@ scrobbles-cli/
   rather than loading all `scrobble_logs` into a slice, keeping memory
   usage constant.
 
-### 6. Naming, Language & Layer Boundaries
+### 7. Naming, Language & Layer Boundaries
 
 - **Models (`internal/model`):** Input filters (`*Filter`) and output
   DTOs (`*Result`, `*Item`) live in `internal/model`, never in

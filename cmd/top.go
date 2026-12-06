@@ -9,21 +9,29 @@ import (
 )
 
 var (
-	topFrom  string
-	topTo    string
-	topDay   bool
-	topWeek  bool
-	topMonth bool
-	topYear  bool
-	topLimit int
+	topDate      string
+	topFrom      string
+	topTo        string
+	topDay       bool
+	topWeek      bool
+	topMonth     bool
+	topYear      bool
+	topYesterday bool
+	topLastWeek  bool
+	topLastMonth bool
+	topLastYear  bool
+	topLimit     int
 )
 
 var topCmd = &cobra.Command{
 	Use:   "top [track|artist|album]",
 	Short: "Display top-played tracks, artists, or albums",
 	Long: `Display ranked lists of your most-played tracks, artists, or albums by scrobble count.
-Supports time presets (--day, --week, --month, --year) and custom date ranges (--from and --to).
+Supports --date builder (e.g., --date 2026-05, --date "2026-05-01 +5d", or --date 2026-05-01+5d),
+relative presets (--day, --week, --month, --year, --yesterday, --last-week, --last-month, --last-year),
+and custom date ranges (--from and --to).
 Defaults to displaying top tracks when invoked without a subcommand.`,
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runTop(cmd, "Track")
 	},
@@ -32,6 +40,7 @@ Defaults to displaying top tracks when invoked without a subcommand.`,
 var topTrackCmd = &cobra.Command{
 	Use:   "track",
 	Short: "Display top tracks",
+	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runTop(cmd, "Track")
 	},
@@ -40,6 +49,7 @@ var topTrackCmd = &cobra.Command{
 var topArtistCmd = &cobra.Command{
 	Use:   "artist",
 	Short: "Display top artists",
+	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runTop(cmd, "Artist")
 	},
@@ -48,6 +58,7 @@ var topArtistCmd = &cobra.Command{
 var topAlbumCmd = &cobra.Command{
 	Use:   "album",
 	Short: "Display top albums",
+	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runTop(cmd, "Album")
 	},
@@ -59,12 +70,17 @@ func init() {
 	topCmd.AddCommand(topArtistCmd)
 	topCmd.AddCommand(topAlbumCmd)
 
+	topCmd.PersistentFlags().StringVar(&topDate, "date", "", "Date range builder (e.g., \"2026-05\", \"2026-05-01 +5d\", \"yesterday\")")
 	topCmd.PersistentFlags().StringVar(&topFrom, "from", "", "Start date boundary (format: YYYY-MM-DD)")
 	topCmd.PersistentFlags().StringVar(&topTo, "to", "", "End date boundary (format: YYYY-MM-DD)")
 	topCmd.PersistentFlags().BoolVar(&topDay, "day", false, "Today's rankings")
 	topCmd.PersistentFlags().BoolVar(&topWeek, "week", false, "Last 7 days rankings")
 	topCmd.PersistentFlags().BoolVar(&topMonth, "month", false, "Current month rankings")
 	topCmd.PersistentFlags().BoolVar(&topYear, "year", false, "Current year rankings")
+	topCmd.PersistentFlags().BoolVar(&topYesterday, "yesterday", false, "Yesterday's rankings")
+	topCmd.PersistentFlags().BoolVar(&topLastWeek, "last-week", false, "Previous 7-day period rankings")
+	topCmd.PersistentFlags().BoolVar(&topLastMonth, "last-month", false, "Previous calendar month rankings")
+	topCmd.PersistentFlags().BoolVar(&topLastYear, "last-year", false, "Previous calendar year rankings")
 	topCmd.PersistentFlags().IntVarP(&topLimit, "limit", "n", 10, "Number of rows to display (default 10, max 100)")
 }
 
@@ -72,7 +88,19 @@ func runTop(cmd *cobra.Command, targetType string) error {
 	ctx := cmd.Context()
 	limit := normalizeLimit(topLimit, 10, 100)
 
-	fromTime, toTime, periodLabel, err := parsePeriodRange(topFrom, topTo, topDay, topWeek, topMonth, topYear)
+	fromTime, toTime, periodLabel, err := parsePeriodRange(PeriodOptions{
+		Date:      topDate,
+		From:      topFrom,
+		To:        topTo,
+		Day:       topDay,
+		Week:      topWeek,
+		Month:     topMonth,
+		Year:      topYear,
+		Yesterday: topYesterday,
+		LastWeek:  topLastWeek,
+		LastMonth: topLastMonth,
+		LastYear:  topLastYear,
+	})
 	if err != nil {
 		return err
 	}

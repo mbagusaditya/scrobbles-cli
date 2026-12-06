@@ -161,6 +161,7 @@ func (s *WrappedService) Generate(ctx context.Context, filter model.WrappedFilte
 	}
 
 	// Compute longest consecutive playing days
+	// Compute longest consecutive playing days
 	var bestLen int
 	var bestStart string
 	if len(dailyCounts) > 0 {
@@ -172,24 +173,17 @@ func (s *WrappedService) Generate(ctx context.Context, filter model.WrappedFilte
 
 		curLen := 0
 		curStart := ""
-		for _, d := range dates {
-			// Check if the current day is consecutive to the previous day
-			isConsecutive := false
-			if curLen > 0 {
-				prevDay, _ := time.Parse("2006-01-02", curStart)
-				currentDay, _ := time.Parse("2006-01-02", d)
-				duration := currentDay.Sub(prevDay)
-				if duration == 24*time.Hour {
-					isConsecutive = true
-				}
-			}
+		var prevDay time.Time
 
-			if isConsecutive {
+		for _, d := range dates {
+			currentDay, _ := time.Parse("2006-01-02", d)
+			if curLen > 0 && currentDay.Sub(prevDay) == 24*time.Hour {
 				curLen++
 			} else {
 				curLen = 1
 				curStart = d
 			}
+			prevDay = currentDay
 
 			if curLen > bestLen {
 				bestLen = curLen

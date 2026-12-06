@@ -18,9 +18,11 @@ Examples:
   scrobbles config
   scrobbles config source=LISTENBRAINZ
   scrobbles config source=TEALFM
+  scrobbles config source=ROCKSKY
   scrobbles config source=LASTFM
   scrobbles config listenbrainz.username=alice
-  scrobbles config tealfm.identifier=alice.bsky.social`,
+  scrobbles config tealfm.identifier=alice.bsky.social
+  scrobbles config rocksky.identifier=alice.bsky.social`,
 	RunE: runConfig,
 }
 
@@ -38,6 +40,7 @@ func runConfig(cmd *cobra.Command, args []string) error {
 		printActiveConfig(cfg.ConfigFilePath, cfg.Source,
 			cfg.ListenBrainz.Username, cfg.ListenBrainz.Token,
 			cfg.TealFM.Identifier, cfg.TealFM.PDSURL,
+			cfg.Rocksky.Identifier, cfg.Rocksky.PDSURL,
 			cfg.LastFM.Username, cfg.LastFM.APIKey)
 		return nil
 	}
@@ -69,7 +72,7 @@ func runConfig(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func printActiveConfig(path, source, lbUser, lbToken, tealID, tealPDS, lfmUser, lfmKey string) {
+func printActiveConfig(path, source, lbUser, lbToken, tealID, tealPDS, rockID, rockPDS, lfmUser, lfmKey string) {
 	fmt.Printf("Config File : %s\n", path)
 	fmt.Printf("Source      : %s", source)
 	if source == provider.SourceLastFM {
@@ -84,6 +87,10 @@ func printActiveConfig(path, source, lbUser, lbToken, tealID, tealPDS, lfmUser, 
 	fmt.Println("[teal.fm]")
 	fmt.Printf("  tealfm.identifier     : %s\n", valueOrUnset(tealID))
 	fmt.Printf("  tealfm.pds_url        : %s\n\n", valueOrDefault(tealPDS, "(auto-discover)"))
+
+	fmt.Println("[Rocksky]")
+	fmt.Printf("  rocksky.identifier    : %s\n", valueOrUnset(rockID))
+	fmt.Printf("  rocksky.pds_url       : %s\n\n", valueOrDefault(rockPDS, "(auto-discover)"))
 
 	fmt.Println("[Last.fm]")
 	fmt.Printf("  lastfm.username       : %s\n", valueOrUnset(lfmUser))

@@ -24,7 +24,7 @@
 | v1.7.0  | Local-First Architecture                                    | Completed |
 | v1.8.0  | Retrospective Music Wrapped                                 | Completed |
 | v2.0.0  | Multi-Provider Migration, CLI Config, Backfill & English UI | Completed |
-| v2.1.0  | Relative Date Range Presets                                 | Planned   |
+| v2.1.0  | Date Range Builder, Relative Presets & Rocksky Provider     | Completed |
 
 ## Release History
 
@@ -85,16 +85,19 @@
 ### v2.0.0 — Multi-Provider Migration, CLI Config, Backfill & English UI
 
 - **Multi-Provider Architecture (`internal/provider`):** Decoupled external API clients behind `ScrobbleProvider` and `MetadataProvider` interfaces, supporting **ListenBrainz** (new default), **teal.fm** (AT Protocol), and **Last.fm** (legacy sync + fallback metadata/duration lookup).
-- **XDG JSON Configuration (`scrobbles config`):** Migrated primary configuration to `~/.config/scrobbles/config.json` with `.env` override/migration support and interactive CLI management (`config`, `config set`).
+- **XDG JSON Configuration (`scrobbles config`):** Migrated primary configuration to `~/.config/scrobbles/config.json` with `.env` override/migration support and interactive CLI management (`scrobbles config key=value`).
 - **Fingerprint-Diff Backfill (`scrobbles db push|pull --backfill`):** Added composite fingerprint set-difference replication (`played_at`, `raw_artist`, `raw_title`) with chunked tuple lookups and Scoped Master Sync to repair out-of-order historical gaps without full database transfers.
 - **Full English UI & Standardization:** Standardized all CLI descriptions, prompts, progress logs, error messages, and documentation in English.
+- **v2.0.1:** Updated `.env.example` with multi-provider variables.
 
-## Planned Roadmap
+### v2.1.0 — Date Range Builder, Relative Presets & Rocksky Provider
 
-### v2.1.0 — Relative Date Range Presets
-
-- Add named relative period flags (`--yesterday`, `--last-week`, `--last-month`, `--last-year`) and dynamic relative offsets (`--last <N>d/w/m`) across `sync`, `stats`, and `top`.
+- **Date Range Builder (`--date`):** Added flexible `--date` anchor parsing (`YYYY`, `YYYY-MM`, `YYYY-MM-DD`, `today`, `yesterday`) with inclusive relative offsets (`+Nd`, `-Nd`, `+Nw`, `-Nw`, `+Nm`, `-Nm`, `+Ny`, `-Ny`) in both spaced (`"2026-05-01 +5d"`) and compact (`2026-05-01+5d`) formats across `sync`, `stats`, `top`, `history`, and `wrapped`, enforced with `cobra.NoArgs` positional argument protection.
+- **Relative Date Range Presets:** Added shorthand previous-period flags (`--yesterday`, `--last-week`, `--last-month`, `--last-year`) alongside existing current-period flags.
+- **Rocksky Provider (`source=ROCKSKY`):** Extracted a shared AT Protocol DID/PDS resolver (`internal/provider/atproto`) used by both `teal.fm` and `rocksky`, and implemented public XRPC ingestion for `app.rocksky.scrobble` records without requiring an App Password.
+- **Wrapped JSON Export & Clipboard Copy (`--json`, `--copy`):** Added structured `snake_case` JSON output and zero-dependency cross-platform UTF-8 clipboard support to `scrobbles wrapped`, alongside fixing consecutive-day `longest_streak` calculation in `WrappedService`.
+- **Stats Duration Display Polish:** Refined `scrobbles stats` duration formatting so complete or near-complete duration coverage (`ActualDurationCount == TotalScrobbles || ActualDurationRatio >= 99.95`) omits the approximate `~` prefix and `[100.0% actual duration]` suffix.
 
 ---
 
-_Last updated: December 5, 2026_
+_Last updated: December 6, 2026_

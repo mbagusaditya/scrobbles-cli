@@ -31,6 +31,7 @@ data = {
     "source": "LISTENBRAINZ",
     "listenbrainz": {"username": "", "token": ""},
     "tealfm": {"identifier": "", "pds_url": ""},
+    "rocksky": {"identifier": "", "pds_url": ""},
     "lastfm": {"username": "", "api_key": ""}
 }
 
@@ -53,6 +54,8 @@ mapping = [
     ("listenbrainz", "token", "LISTENBRAINZ_TOKEN"),
     ("tealfm", "identifier", "TEALFM_IDENTIFIER"),
     ("tealfm", "pds_url", "TEALFM_PDS_URL"),
+    ("rocksky", "identifier", "ROCKSKY_IDENTIFIER"),
+    ("rocksky", "pds_url", "ROCKSKY_PDS_URL"),
     ("lastfm", "username", "LASTFM_USERNAME"),
     ("lastfm", "api_key", "LASTFM_API_KEY"),
     ("lastfm", "shared_secret", "LASTFM_SHARED_SECRET"),
@@ -81,6 +84,10 @@ elif [ ! -f "$CONFIG_JSON" ]; then
     "identifier": "",
     "pds_url": ""
   },
+  "rocksky": {
+    "identifier": "",
+    "pds_url": ""
+  },
   "lastfm": {
     "username": "",
     "api_key": ""
@@ -94,7 +101,7 @@ else
 fi
 
 echo "==> 2. Gathering git metadata & compiling..."
-VERSION=$(git describe --tags --always 2>/dev/null || echo "v2.0.0-dev")
+VERSION=$(git describe --tags --always 2>/dev/null || echo "v2.1.0-dev")
 COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "none")
 BUILD_DATE=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
 

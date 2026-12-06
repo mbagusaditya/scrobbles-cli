@@ -9,12 +9,17 @@ import (
 )
 
 var (
-	statsFrom  string
-	statsTo    string
-	statsDay   bool
-	statsWeek  bool
-	statsMonth bool
-	statsYear  bool
+	statsDate      string
+	statsFrom      string
+	statsTo        string
+	statsDay       bool
+	statsWeek      bool
+	statsMonth     bool
+	statsYear      bool
+	statsYesterday bool
+	statsLastWeek  bool
+	statsLastMonth bool
+	statsLastYear  bool
 )
 
 var statsCmd = &cobra.Command{
@@ -22,26 +27,45 @@ var statsCmd = &cobra.Command{
 	Short: "Display aggregated scrobble listening statistics",
 	Long: `Display a summary of total scrobbles, unique library counts, listening time (actual/estimated),
 and listening habits (daily average, peak day, peak hour, and repeat ratio).
-Supports custom ranges via --from and --to, or presets via --day, --week, --month, and --year.
+Supports --date builder (e.g., --date 2026-05, --date "2026-05-01 +5d", or --date 2026-05-01+5d),
+--from/--to ranges, and relative presets (--day, --week, --month, --year, --yesterday, --last-week, --last-month, --last-year).
 Without flags, statistics are calculated across all-time history.`,
+	Args: cobra.NoArgs,
 	RunE: runStats,
 }
 
 func init() {
 	rootCmd.AddCommand(statsCmd)
 
+	statsCmd.Flags().StringVar(&statsDate, "date", "", "Date range builder (e.g., \"2026-05\", \"2026-05-01 +5d\", \"yesterday\")")
 	statsCmd.Flags().StringVar(&statsFrom, "from", "", "Start date boundary (format: YYYY-MM-DD)")
 	statsCmd.Flags().StringVar(&statsTo, "to", "", "End date boundary (format: YYYY-MM-DD)")
 	statsCmd.Flags().BoolVar(&statsDay, "day", false, "Today's statistics")
 	statsCmd.Flags().BoolVar(&statsWeek, "week", false, "Last 7 days statistics")
 	statsCmd.Flags().BoolVar(&statsMonth, "month", false, "Current month statistics (since the 1st)")
 	statsCmd.Flags().BoolVar(&statsYear, "year", false, "Current year statistics (since Jan 1)")
+	statsCmd.Flags().BoolVar(&statsYesterday, "yesterday", false, "Yesterday's statistics")
+	statsCmd.Flags().BoolVar(&statsLastWeek, "last-week", false, "Previous 7-day period statistics")
+	statsCmd.Flags().BoolVar(&statsLastMonth, "last-month", false, "Previous calendar month statistics")
+	statsCmd.Flags().BoolVar(&statsLastYear, "last-year", false, "Previous calendar year statistics")
 }
 
 func runStats(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
 
-	fromTime, toTime, periodLabel, err := parsePeriodRange(statsFrom, statsTo, statsDay, statsWeek, statsMonth, statsYear)
+	fromTime, toTime, periodLabel, err := parsePeriodRange(PeriodOptions{
+		Date:      statsDate,
+		From:      statsFrom,
+		To:        statsTo,
+		Day:       statsDay,
+		Week:      statsWeek,
+		Month:     statsMonth,
+		Year:      statsYear,
+		Yesterday: statsYesterday,
+		LastWeek:  statsLastWeek,
+		LastMonth: statsLastMonth,
+		LastYear:  statsLastYear,
+	})
 	if err != nil {
 		return err
 	}
@@ -85,7 +109,7 @@ func runStats(cmd *cobra.Command, args []string) error {
 
 	fmt.Println("--- Overview ---")
 	fmt.Printf("Total Scrobbles   : %s\n", formatNumber(stats.TotalScrobbles))
-	if stats.ActualDurationCount == stats.TotalScrobbles {
+	if stats.ActualDurationCount == stats.TotalScrobbles || stats.ActualDurationRatio >= 99.95 {
 		fmt.Printf("Listening Time    : %.1f Hours (%.1f Days)\n", totalHours, totalDaysListening)
 	} else if stats.ActualDurationCount > 0 {
 		fmt.Printf("Listening Time    : ~%.1f Hours (~%.1f Days) [%.1f%% actual duration]\n",

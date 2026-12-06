@@ -11,6 +11,7 @@ import (
 	"github.com/mbagusaditya/scrobbles-cli/internal/provider"
 	"github.com/mbagusaditya/scrobbles-cli/internal/provider/lastfm"
 	"github.com/mbagusaditya/scrobbles-cli/internal/provider/listenbrainz"
+	"github.com/mbagusaditya/scrobbles-cli/internal/provider/rocksky"
 	"github.com/mbagusaditya/scrobbles-cli/internal/provider/tealfm"
 	"github.com/mbagusaditya/scrobbles-cli/internal/repository"
 	"github.com/mbagusaditya/scrobbles-cli/internal/service"
@@ -116,6 +117,12 @@ func (a *App) ScrobbleProvider() (provider.ScrobbleProvider, error) {
 			return nil, fmt.Errorf("%w: tealfm.identifier is not set (run: scrobbles config tealfm.identifier=<handle-or-did>)", provider.ErrInvalidConfig)
 		}
 		a.scrobbleProvider = tealfm.NewClient(cfg.TealFM.Identifier, cfg.TealFM.PDSURL, nil)
+
+	case provider.SourceRocksky:
+		if strings.TrimSpace(cfg.Rocksky.Identifier) == "" {
+			return nil, fmt.Errorf("%w: rocksky.identifier is not set (run: scrobbles config rocksky.identifier=<handle-or-did>)", provider.ErrInvalidConfig)
+		}
+		a.scrobbleProvider = rocksky.NewClient(cfg.Rocksky.Identifier, cfg.Rocksky.PDSURL, nil)
 
 	case provider.SourceLastFM:
 		if strings.TrimSpace(cfg.LastFM.APIKey) == "" || strings.TrimSpace(cfg.LastFM.Username) == "" {

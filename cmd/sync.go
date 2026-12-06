@@ -11,20 +11,26 @@ import (
 )
 
 var (
-	syncFrom  string
-	syncTo    string
-	syncDay   bool
-	syncWeek  bool
-	syncMonth bool
+	syncDate      string
+	syncFrom      string
+	syncTo        string
+	syncDay       bool
+	syncWeek      bool
+	syncMonth     bool
+	syncYesterday bool
+	syncLastWeek  bool
+	syncLastMonth bool
 )
 
 var syncCmd = &cobra.Command{
 	Use:   "sync",
 	Short: "Sync scrobble history from the active provider into local SQLite",
-	Long: `Fetch music scrobbles from the configured provider (ListenBrainz, teal.fm, or Last.fm)
+	Long: `Fetch music scrobbles from the configured provider (ListenBrainz, teal.fm, Rocksky, or Last.fm)
 and store them in the local SQLite database.
-Supports --from and --to date range filters as well as --day, --week, and --month presets.
+Supports --date builder (e.g., --date 2026-05, --date "2026-05-01 +5d", or --date 2026-05-01+5d),
+--from/--to ranges, and relative presets (--day, --week, --month, --yesterday, --last-week, --last-month).
 Without flags, it syncs the full current day by default.`,
+	Args: cobra.NoArgs,
 	RunE: runSync,
 }
 
@@ -76,17 +82,31 @@ func (s *spinner) stopSpinner() {
 func init() {
 	rootCmd.AddCommand(syncCmd)
 
+	syncCmd.Flags().StringVar(&syncDate, "date", "", "Date range builder (e.g., \"2026-05\", \"2026-05-01 +5d\", \"yesterday\")")
 	syncCmd.Flags().StringVar(&syncFrom, "from", "", "Start date boundary (format: YYYY-MM-DD)")
 	syncCmd.Flags().StringVar(&syncTo, "to", "", "End date boundary (format: YYYY-MM-DD)")
 	syncCmd.Flags().BoolVar(&syncDay, "day", false, "Sync full current day")
 	syncCmd.Flags().BoolVar(&syncWeek, "week", false, "Sync the last 7 days")
 	syncCmd.Flags().BoolVar(&syncMonth, "month", false, "Sync the current month (since the 1st)")
+	syncCmd.Flags().BoolVar(&syncYesterday, "yesterday", false, "Sync full previous day")
+	syncCmd.Flags().BoolVar(&syncLastWeek, "last-week", false, "Sync the previous 7-day period ending yesterday")
+	syncCmd.Flags().BoolVar(&syncLastMonth, "last-month", false, "Sync the full previous calendar month")
 }
 
 func runSync(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
 
-	fromTime, toTime, _, err := parsePeriodRange(syncFrom, syncTo, syncDay, syncWeek, syncMonth, false)
+	fromTime, toTime, _, err := parsePeriodRange(PeriodOptions{
+		Date:      syncDate,
+		From:      syncFrom,
+		To:        syncTo,
+		Day:       syncDay,
+		Week:      syncWeek,
+		Month:     syncMonth,
+		Yesterday: syncYesterday,
+		LastWeek:  syncLastWeek,
+		LastMonth: syncLastMonth,
+	})
 	if err != nil {
 		return err
 	}

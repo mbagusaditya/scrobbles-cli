@@ -2,22 +2,34 @@
 
 A fast, modular command-line tool written in Go to sync, normalize,
 enrich, and analyze your music listening history across **ListenBrainz**,
-**teal.fm** (AT Protocol), and **Last.fm** using a local-first SQLite
-database with explicit Turso Cloud replication.
+**teal.fm** (AT Protocol), **Rocksky** (AT Protocol), and **Last.fm**
+using a local-first SQLite database with explicit Turso Cloud replication.
 
 ## Features
 
 - **Multi-Provider Scrobble Sync (`sync`):**
     - **ListenBrainz (Default):** Fetches incremental scrobbles starting
       from your latest stored timestamp or backfills custom date ranges
-      (`--from`, `--to`, `--day`, `--week`, `--month`) via the public
-      ListenBrainz API.
+      via the public ListenBrainz API.
     - **teal.fm (AT Protocol):** Resolves user handles/DIDs to their PDS
-      and ingests `fm.teal.alpha.feed.play` records.
+      and ingests public `fm.teal.feed.play` / `fm.teal.alpha.feed.play` records.
+    - **Rocksky (AT Protocol):** Resolves user handles/DIDs via the shared
+      AT Protocol resolver and ingests public `app.rocksky.scrobble` records
+      without requiring an App Password.
     - **Last.fm (Legacy):** Retained as an optional provider (requires an
       active Last.fm Pro subscription for `user.getRecentTracks` history).
+- **Date Range Builder (`--date`) & Relative Presets:**
+    - Flexible `--date` builder supporting partial calendar anchors
+      (`YYYY`, `YYYY-MM`, `YYYY-MM-DD`, `today`, `yesterday`) with
+      inclusive relative offsets (`+Nd`, `-Nd`, `+Nw`, `-Nw`, `+Nm`, `-Nm`,
+      `+Ny`, `-Ny`) in both spaced (`--date "2026-05-01 +5d"`) and compact
+      (`--date 2026-05-01+5d`) syntax across `sync`, `stats`, `top`,
+      `history`, and `wrapped`.
+    - Shorthand current-period (`--day`, `--week`, `--month`, `--year`) and
+      previous-period (`--yesterday`, `--last-week`, `--last-month`,
+      `--last-year`) presets.
 - **CLI Configuration Management (`config`):** Manage active source
-  providers (`LISTENBRAINZ`, `TEALFM`, `LASTFM`) and credentials
+  providers (`LISTENBRAINZ`, `TEALFM`, `ROCKSKY`, `LASTFM`) and credentials
   directly from the terminal in `~/.config/scrobbles/config.json`,
   with automatic `.env` fallback.
 - **Track Alias Normalization (`alias`):** Maps alternate track titles
@@ -36,8 +48,9 @@ database with explicit Turso Cloud replication.
     - Top tracks, artists, and albums over any date window.
     - Combined catalog metadata (tags, listeners, summary) paired with
       personal listening history and library share ratio.
-    - Retrospective yearly and monthly `wrapped` summaries with JSON
-      export (`--json`).
+    - Retrospective yearly, monthly, and custom `--date` `wrapped` reports
+      with structured `--json` export and cross-platform UTF-8 `--copy`
+      clipboard integration.
 - **Local-First SQLite Database:** All daily commands operate entirely
   on a local SQLite database using `modernc.org/sqlite` in WAL mode.
   Database tables and indexes are initialized automatically without
@@ -61,7 +74,6 @@ Clone the repository:
 ```bash
 git clone [https://github.com/mbagusaditya/scrobbles-cli.git](https://github.com/mbagusaditya/scrobbles-cli.git)
 cd scrobbles-cli
-
 ```
 
 Run the automated build and installation script:
@@ -76,8 +88,8 @@ The script automatically performs the following steps:
 
 1. **Configuration Setup:** Creates the XDG configuration directory
    (`~/.config/scrobbles/` or `$XDG_CONFIG_HOME/scrobbles/`). If a
-   local `.env` file is present, it migrates any missing keys into
-   `config.json` without overwriting existing CLI settings.
+   local `.env` file is present, it syncs populated values into
+   `config.json`.
 2. **Build & Installation:** Retrieves Git metadata (version, commit
    hash, and build date), compiles the application with optimized
    linker flags, and installs the binary to `~/.local/bin/scrobbles`.
@@ -89,7 +101,6 @@ your shell configuration file (`~/.bashrc` or `~/.zshrc`):
 
 ```bash
 export PATH="$HOME/.local/bin:$PATH"
-
 ```
 
 Reload your shell configuration or open a new terminal, then verify
@@ -97,7 +108,6 @@ the installation:
 
 ```bash
 scrobbles version
-
 ```
 
 ### Manual Build
@@ -108,73 +118,79 @@ installation script:
 ```bash
 go build -o scrobbles .
 mv scrobbles ~/.local/bin/
-
 ```
 
 ## Configuration
 
 `scrobbles` resolves settings using the following priority order:
 
-1. `.env` file in the current working directory (local override).
-2. Standard XDG JSON configuration file:
+1. Standard XDG JSON configuration file:
    `$XDG_CONFIG_HOME/scrobbles/config.json`
    (default: `~/.config/scrobbles/config.json`).
+2. Fallback environment variables from `.env` in the current working
+   directory or `~/.config/scrobbles/config.env`.
 3. System environment variables.
 
 ### Managing Config via CLI
 
-You can inspect and update your configuration directly via `scrobbles config`:
+Inspect and update your configuration directly via `scrobbles config key=value`:
 
 ```bash
 # View current configuration (sensitive tokens are masked)
 scrobbles config
 
-# Switch active sync provider (LISTENBRAINZ | TEALFM | LASTFM)
-scrobbles config set source LISTENBRAINZ
+# Switch active sync provider (LISTENBRAINZ | TEALFM | ROCKSKY | LASTFM)
+scrobbles config source=LISTENBRAINZ
 
 # Configure ListenBrainz credentials
-scrobbles config set listenbrainz.username your_lb_username
-scrobbles config set listenbrainz.token your_lb_user_token
+scrobbles config listenbrainz.username=your_lb_username listenbrainz.token=your_lb_user_token
 
 # Configure teal.fm (AT Protocol) handle or DID
-scrobbles config set tealfm.identifier yourname.bsky.social
+scrobbles config source=TEALFM tealfm.identifier=yourname.bsky.social
+
+# Configure Rocksky (AT Protocol) handle or DID
+scrobbles config source=ROCKSKY rocksky.identifier=yourname.bsky.social
 
 # Configure optional Last.fm credentials (metadata enrichment / legacy sync)
-scrobbles config set lastfm.api_key your_lastfm_api_key
-scrobbles config set lastfm.username your_lastfm_username
+scrobbles config lastfm.api_key=your_lastfm_api_key lastfm.username=your_lastfm_username
 
 ```
 
 ### Supported Configuration Keys & Environment Variables
 
-| JSON Key (`config.json`)    | Environment Variable    | Description                                                                        |
-| --------------------------- | ----------------------- | ---------------------------------------------------------------------------------- |
-| `source`                    | `SOURCE`                | Active scrobble sync provider: `LISTENBRAINZ` (default), `TEALFM`, or `LASTFM`.    |
-| `listenbrainz.username`     | `LISTENBRAINZ_USERNAME` | ListenBrainz username whose listens will be synchronized.                          |
-| `listenbrainz.token`        | `LISTENBRAINZ_TOKEN`    | Optional ListenBrainz user token for higher rate limits.                           |
-| `tealfm.identifier`         | `TEALFM_IDENTIFIER`     | AT Protocol handle (e.g., `alice.bsky.social`) or `did:plc:...` for teal.fm.       |
-| `lastfm.api_key`            | `LASTFM_API_KEY`        | Last.fm API key (used for legacy sync and fallback metadata/duration enrichment).  |
-| `lastfm.username`           | `LASTFM_USERNAME`       | Last.fm username (required when `source=LASTFM`).                                  |
-| `lastfm.shared_secret`      | `LASTFM_SHARED_SECRET`  | Optional Last.fm shared secret.                                                    |
-| `database.local_path`       | `LOCAL_DB_PATH`         | Custom SQLite database path (defaults to `~/.local/share/scrobbles/scrobbles.db`). |
-| `database.turso_url`        | `DATABASE_URL`          | Turso Cloud connection URL (`libsql://...`), validated only by `scrobbles db`.     |
-| `database.turso_auth_token` | `DATABASE_AUTH_TOKEN`   | Turso authentication token, validated only by `scrobbles db`.                      |
+| JSON Key (`config.json`) | Environment Variable    | Description                                                                                |
+| ------------------------ | ----------------------- | ------------------------------------------------------------------------------------------ |
+| `source`                 | `SCROBBLE_SOURCE`       | Active scrobble sync provider: `LISTENBRAINZ` (default), `TEALFM`, `ROCKSKY`, or `LASTFM`. |
+| `listenbrainz.username`  | `LISTENBRAINZ_USERNAME` | ListenBrainz username whose listens will be synchronized.                                  |
+| `listenbrainz.token`     | `LISTENBRAINZ_TOKEN`    | Optional ListenBrainz user token for higher rate limits.                                   |
+| `tealfm.identifier`      | `TEALFM_IDENTIFIER`     | AT Protocol handle (e.g., `alice.bsky.social`) or `did:plc:...` for teal.fm.               |
+| `tealfm.pds_url`         | `TEALFM_PDS_URL`        | Optional custom PDS base URL (auto-discovered from DID if omitted).                        |
+| `rocksky.identifier`     | `ROCKSKY_IDENTIFIER`    | AT Protocol handle (e.g., `alice.bsky.social`) or `did:plc:...` for Rocksky.               |
+| `rocksky.pds_url`        | `ROCKSKY_PDS_URL`       | Optional custom PDS base URL (auto-discovered from DID if omitted).                        |
+| `lastfm.api_key`         | `LASTFM_API_KEY`        | Last.fm API key (used for legacy sync and fallback metadata/duration enrichment).          |
+| `lastfm.username`        | `LASTFM_USERNAME`       | Last.fm username (required when `source=LASTFM`).                                          |
+| `lastfm.shared_secret`   | `LASTFM_SHARED_SECRET`  | Optional Last.fm shared secret.                                                            |
+| —                        | `LOCAL_DB_PATH`         | Custom SQLite database path (defaults to `~/.local/share/scrobbles/scrobbles.db`).         |
+| —                        | `DATABASE_URL`          | Turso Cloud connection URL (`libsql://...`), validated only by `scrobbles db`.             |
+| —                        | `DATABASE_AUTH_TOKEN`   | Turso authentication token, validated only by `scrobbles db`.                              |
 
 ## Usage
 
 ### 1. Sync Scrobbles
 
 ```bash
-# Incremental sync from your active provider (defaults to ListenBrainz)
+# Sync full current day from your active provider (defaults to ListenBrainz)
 scrobbles sync
 
-# Override provider for a single run
-scrobbles sync --source TEALFM
+# Sync using Date Range Builder or relative presets
+scrobbles sync --yesterday
+scrobbles sync --last-week
+scrobbles sync --date 2026-05
+scrobbles sync --date "2026-05-01 +5d"
+scrobbles sync --date 2026-05-01+5d
 
-# Sync a specific date range (YYYY-MM-DD) or period preset
+# Sync explicit YYYY-MM-DD boundaries
 scrobbles sync --from 2026-11-01 --to 2026-11-07
-scrobbles sync --week
-
 ```
 
 ### 2. Resolve Entities & Sync Track Durations
@@ -185,7 +201,6 @@ scrobbles resolve
 
 # Fetch missing track durations from metadata providers
 scrobbles resolve --durations
-
 ```
 
 ### 3. Manage Track Aliases
@@ -199,7 +214,6 @@ scrobbles alias list
 
 # Remove an alias rule by index
 scrobbles alias remove 1
-
 ```
 
 ### 4. Inspect Listening Statistics, Rankings & Wrapped
@@ -207,21 +221,27 @@ scrobbles alias remove 1
 ```bash
 # Overall listening summary (total duration, active days, peak day/hour, repeat ratio)
 scrobbles stats
-scrobbles stats --from 2026-01-01 --to 2026-12-31
+scrobbles stats --date 2026-05
+scrobbles stats --date "2026-05-05 +5d"
+scrobbles stats --last-month
 
 # Top tracks, artists, or albums
 scrobbles top track --limit 15
-scrobbles top artist --month
-scrobbles top album --limit 10
+scrobbles top artist --yesterday
+scrobbles top album --date "2026-05 -3m"
 
 # Most recently played unique tracks, artists, or albums
 scrobbles latest track
 scrobbles latest artist
 scrobbles latest album
 
-# Yearly or monthly retrospective Wrapped report
+# Yearly, monthly, or custom date-range retrospective Wrapped report
 scrobbles wrapped --year 2026
-scrobbles wrapped --year 2026 --month 11 --json
+scrobbles wrapped --year 2026 --month 11
+scrobbles wrapped --date "2026-01 +3m"
+
+# Export Wrapped as structured JSON and copy directly to system clipboard
+scrobbles wrapped --year 2026 --json --copy
 
 ```
 
@@ -229,7 +249,7 @@ scrobbles wrapped --year 2026 --month 11 --json
 
 ```bash
 # Browse chronological scrobble history with filters
-scrobbles history --artist "MyGO!!!!!" --limit 30
+scrobbles history --artist "MyGO!!!!!" --date 2026-05 --limit 30
 
 # Browse unique catalog items (A-Z)
 scrobbles list track
@@ -240,7 +260,6 @@ scrobbles list album
 scrobbles info track "騒混出" --artist "MyGO!!!!!"
 scrobbles info artist "MyGO!!!!!"
 scrobbles info album "迷跡波" --artist "MyGO!!!!!"
-
 ```
 
 ## Database Architecture: Local-First & Turso Replication
@@ -281,7 +300,6 @@ scrobbles db pull --backfill
 
 # 5. Compare row counts and latest scrobble timestamps
 scrobbles db status
-
 ```
 
 ### Available Flags

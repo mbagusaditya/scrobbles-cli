@@ -9,12 +9,21 @@ import (
 )
 
 var (
-	historyArtist string
-	historyAlbum  string
-	historyFrom   string
-	historyTo     string
-	historyLimit  int
-	historyPage   int
+	historyArtist    string
+	historyAlbum     string
+	historyDate      string
+	historyFrom      string
+	historyTo        string
+	historyDay       bool
+	historyWeek      bool
+	historyMonth     bool
+	historyYear      bool
+	historyYesterday bool
+	historyLastWeek  bool
+	historyLastMonth bool
+	historyLastYear  bool
+	historyLimit     int
+	historyPage      int
 )
 
 var historyCmd = &cobra.Command{
@@ -22,8 +31,10 @@ var historyCmd = &cobra.Command{
 	Aliases: []string{"log", "logs"},
 	Short:   "Display chronological scrobble history from the database",
 	Long: `Display chronological scrobble playback logs in reverse order (newest first).
-Supports filtering by artist name, album name, date range (--from / --to),
-and pagination (-n / -p).`,
+Supports filtering by artist name, album name, --date builder (e.g., --date 2026-05 or --date 2026-05-01+5d),
+relative presets (--day, --week, --month, --year, --yesterday, --last-week, --last-month, --last-year),
+custom date ranges (--from / --to), and pagination (-n / -p).`,
+	Args: cobra.NoArgs,
 	RunE: runHistory,
 }
 
@@ -32,8 +43,17 @@ func init() {
 
 	historyCmd.Flags().StringVarP(&historyArtist, "artist", "a", "", "Exact artist name filter")
 	historyCmd.Flags().StringVar(&historyAlbum, "album", "", "Exact album name filter")
+	historyCmd.Flags().StringVar(&historyDate, "date", "", "Date range builder (e.g., \"2026-05\", \"2026-05-01 +5d\", \"yesterday\")")
 	historyCmd.Flags().StringVar(&historyFrom, "from", "", "Start date boundary (format: YYYY-MM-DD)")
 	historyCmd.Flags().StringVar(&historyTo, "to", "", "End date boundary (format: YYYY-MM-DD)")
+	historyCmd.Flags().BoolVar(&historyDay, "day", false, "Today's playback logs")
+	historyCmd.Flags().BoolVar(&historyWeek, "week", false, "Last 7 days playback logs")
+	historyCmd.Flags().BoolVar(&historyMonth, "month", false, "Current month playback logs")
+	historyCmd.Flags().BoolVar(&historyYear, "year", false, "Current year playback logs")
+	historyCmd.Flags().BoolVar(&historyYesterday, "yesterday", false, "Yesterday's playback logs")
+	historyCmd.Flags().BoolVar(&historyLastWeek, "last-week", false, "Previous 7-day period playback logs")
+	historyCmd.Flags().BoolVar(&historyLastMonth, "last-month", false, "Previous calendar month playback logs")
+	historyCmd.Flags().BoolVar(&historyLastYear, "last-year", false, "Previous calendar year playback logs")
 	historyCmd.Flags().IntVarP(&historyLimit, "limit", "n", 50, "Number of entries per page (default 50, max 200)")
 	historyCmd.Flags().IntVarP(&historyPage, "page", "p", 1, "Pagination page number (default 1)")
 }
@@ -43,7 +63,19 @@ func runHistory(cmd *cobra.Command, args []string) error {
 
 	limit, page := normalizePagination(historyLimit, historyPage, 50, 200)
 
-	fromTime, toTime, _, err := parseDateRange(historyFrom, historyTo)
+	fromTime, toTime, _, err := parsePeriodRange(PeriodOptions{
+		Date:      historyDate,
+		From:      historyFrom,
+		To:        historyTo,
+		Day:       historyDay,
+		Week:      historyWeek,
+		Month:     historyMonth,
+		Year:      historyYear,
+		Yesterday: historyYesterday,
+		LastWeek:  historyLastWeek,
+		LastMonth: historyLastMonth,
+		LastYear:  historyLastYear,
+	})
 	if err != nil {
 		return err
 	}
