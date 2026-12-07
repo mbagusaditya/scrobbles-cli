@@ -31,16 +31,23 @@ type ProgressFunc func(p model.PageProgress)
 // ScrobbleService orchestrates fetching scrobbles from an active ScrobbleProvider,
 // normalizing track titles via aliases, storing scrobble logs, and querying history.
 type ScrobbleService struct {
-	repo     repository.ScrobbleRepository
-	provider provider.ScrobbleProvider
-	alias    *AliasService
+	repo      repository.ScrobbleRepository
+	trackRepo repository.TrackRepository
+	provider  provider.ScrobbleProvider
+	alias     *AliasService
 }
 
-func NewScrobbleService(repo repository.ScrobbleRepository, scrobbleProvider provider.ScrobbleProvider, alias *AliasService) *ScrobbleService {
+func NewScrobbleService(
+	repo repository.ScrobbleRepository,
+	trackRepo repository.TrackRepository,
+	scrobbleProvider provider.ScrobbleProvider,
+	alias *AliasService,
+) *ScrobbleService {
 	return &ScrobbleService{
-		repo:     repo,
-		provider: scrobbleProvider,
-		alias:    alias,
+		repo:      repo,
+		trackRepo: trackRepo,
+		provider:  scrobbleProvider,
+		alias:     alias,
 	}
 }
 
@@ -108,6 +115,8 @@ func (s *ScrobbleService) FetchRange(ctx context.Context, from, to time.Time, on
 		}
 		result.Inserted += inserted
 		result.Skipped += skipped
+
+		s.captureItemDurations(ctx, resp.Items)
 
 		if onProgress != nil {
 			onProgress(model.PageProgress{
@@ -183,4 +192,26 @@ func (s *ScrobbleService) mapItemsToScrobbles(items []model.ScrobbleItem) []*mod
 	}
 
 	return scrobbles
+}
+
+func (s *ScrobbleService) captureItemDurations(ctx context.Context, items []model.ScrobbleItem) {
+	if s.trackRepo == nil {
+		return
+	}
+
+	seen := make(map[string]int64)
+	for _, item := range items {
+		if item.NowPlaying || item.DurationMs <= 0 {
+			continue
+		}
+		canonicalTitle := item.Track
+		if s.alias != nil {
+			canonicalTitle = s.alias.ResolveTrackTitle(item.Artist, item.Track)
+		}
+		key := aliasKey(item.Artist, canonicalTitle)
+		if _, ok := seen[key]; !ok {
+			seen[key] = item.DurationMs
+			_ = s.trackRepo.FillMissingDuration(ctx, item.Artist, canonicalTitle, item.DurationMs)
+		}
+	}
 }

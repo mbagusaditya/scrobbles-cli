@@ -66,7 +66,7 @@ func (c *Client) FetchRecent(ctx context.Context, opts model.FetchOptions) (mode
 	}
 
 	items := make([]model.ScrobbleItem, 0, len(payload.Records))
-	reachedLowerBound := false
+	olderCount := 0
 
 	for _, rec := range payload.Records {
 		playedAt := atproto.ParseTimestamp(rec.Value.PlayedAt, rec.Value.CreatedAt)
@@ -77,9 +77,9 @@ func (c *Client) FetchRecent(ctx context.Context, opts model.FetchOptions) (mode
 		if opts.To > 0 && playedAt > opts.To {
 			continue
 		}
-		if opts.From > 0 && playedAt <= opts.From {
-			reachedLowerBound = true
-			break
+		if opts.From > 0 && playedAt < opts.From {
+			olderCount++
+			continue
 		}
 
 		artist := firstNonEmpty(rec.Value.Artist, rec.Value.AlbumArtist)
@@ -98,7 +98,7 @@ func (c *Client) FetchRecent(ctx context.Context, opts model.FetchOptions) (mode
 		})
 	}
 
-	if reachedLowerBound || payload.Cursor == "" {
+	if (opts.From > 0 && len(payload.Records) > 0 && olderCount == len(payload.Records)) || payload.Cursor == "" {
 		return model.ScrobblePage{
 			Items:      items,
 			NextCursor: "",

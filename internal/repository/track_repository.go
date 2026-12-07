@@ -9,11 +9,12 @@ import (
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
 )
 
-// TrackRepository menangani kueri dan pembaruan metadata pada tabel master tracks.
+// TrackRepository handles queries and metadata updates on the master tracks table.
 type TrackRepository interface {
 	FetchMissingDurations(ctx context.Context) ([]model.MissingDurationTrack, error)
 	FetchKnownDurations(ctx context.Context) (map[string]int64, error)
 	UpdateDuration(ctx context.Context, artist, title string, durationMs int64) error
+	FillMissingDuration(ctx context.Context, artist, title string, durationMs int64) error
 }
 
 var _ TrackRepository = (*sqlTrackRepository)(nil)
@@ -36,7 +37,7 @@ func (r *sqlTrackRepository) FetchMissingDurations(ctx context.Context) ([]model
 	`
 	rows, err := r.db.QueryContext(ctx, query)
 	if err != nil {
-		return nil, fmt.Errorf("gagal query tracks tanpa durasi: %w", err)
+		return nil, fmt.Errorf("failed to query tracks missing durations: %w", err)
 	}
 	defer rows.Close()
 
@@ -44,7 +45,7 @@ func (r *sqlTrackRepository) FetchMissingDurations(ctx context.Context) ([]model
 	for rows.Next() {
 		var item model.MissingDurationTrack
 		if err := rows.Scan(&item.Artist, &item.Title); err != nil {
-			return nil, fmt.Errorf("gagal scan baris track: %w", err)
+			return nil, fmt.Errorf("failed to scan track row: %w", err)
 		}
 		targets = append(targets, item)
 	}
@@ -61,7 +62,7 @@ func (r *sqlTrackRepository) FetchKnownDurations(ctx context.Context) (map[strin
 	`
 	rows, err := r.db.QueryContext(ctx, query)
 	if err != nil {
-		return nil, fmt.Errorf("gagal query durasi tracks yang sudah ada: %w", err)
+		return nil, fmt.Errorf("failed to query known track durations: %w", err)
 	}
 	defer rows.Close()
 
@@ -85,7 +86,25 @@ func (r *sqlTrackRepository) UpdateDuration(ctx context.Context, artist, title s
 		  AND artist_id IN (SELECT id FROM artists WHERE name = ?)
 	`
 	if _, err := r.db.ExecContext(ctx, query, durationMs, title, artist); err != nil {
-		return fmt.Errorf("gagal menyimpan durasi untuk %q - %q: %w", artist, title, err)
+		return fmt.Errorf("failed to save duration for %q - %q: %w", artist, title, err)
+	}
+	return nil
+}
+
+// FillMissingDuration populates duration_ms only for matching tracks that do not yet have a duration.
+func (r *sqlTrackRepository) FillMissingDuration(ctx context.Context, artist, title string, durationMs int64) error {
+	if durationMs <= 0 {
+		return nil
+	}
+	const query = `
+		UPDATE tracks
+		SET duration_ms = ?
+		WHERE (duration_ms IS NULL OR duration_ms <= 0)
+		  AND LOWER(TRIM(title)) = LOWER(TRIM(?))
+		  AND artist_id IN (SELECT id FROM artists WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)))
+	`
+	if _, err := r.db.ExecContext(ctx, query, durationMs, title, artist); err != nil {
+		return fmt.Errorf("failed to backfill duration for %q - %q: %w", artist, title, err)
 	}
 	return nil
 }

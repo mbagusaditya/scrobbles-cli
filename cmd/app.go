@@ -24,16 +24,19 @@ type App struct {
 	scrobbleProvider provider.ScrobbleProvider
 	metadataProvider provider.MetadataProvider
 
-	aliasSvc    *service.AliasService
-	replicaSvc  *service.ReplicaService
-	scrobbleSvc *service.ScrobbleService
-	infoSvc     *service.InfoService
-	latestSvc   *service.LatestService
-	librarySvc  *service.LibraryService
-	resolverSvc *service.ResolverService
-	statsSvc    *service.StatsService
-	topSvc      *service.TopService
-	wrappedSvc  *service.WrappedService
+	aliasSvc        *service.AliasService
+	replicaSvc      *service.ReplicaService
+	scrobbleSvc     *service.ScrobbleService
+	infoSvc         *service.InfoService
+	latestSvc       *service.LatestService
+	librarySvc      *service.LibraryService
+	milestoneSvc    *service.MilestoneService
+	resolverSvc     *service.ResolverService
+	statsSvc        *service.StatsService
+	topSvc          *service.TopService
+	wrappedSvc      *service.WrappedService
+	dedupeSvc       *service.DedupeService
+	remoteDedupeSvc *service.DedupeService
 }
 
 func NewApp() *App {
@@ -137,7 +140,7 @@ func (a *App) ScrobbleProvider() (provider.ScrobbleProvider, error) {
 	return a.scrobbleProvider, nil
 }
 
-// MetadataProvider builds the public catalog metadata provider (Last.fm track/artist/album info).
+// MetadataProvider builds the public catalog metadata provider (ListenBrainz / MusicBrainz).
 func (a *App) MetadataProvider() (provider.MetadataProvider, error) {
 	if a.metadataProvider != nil {
 		return a.metadataProvider, nil
@@ -148,7 +151,7 @@ func (a *App) MetadataProvider() (provider.MetadataProvider, error) {
 		return nil, err
 	}
 
-	a.metadataProvider = lastfm.NewClient(cfg.LastFM.APIKey, cfg.LastFM.Username, nil)
+	a.metadataProvider = listenbrainz.NewClient(cfg.ListenBrainz.Username, cfg.ListenBrainz.Token, nil)
 	return a.metadataProvider, nil
 }
 
@@ -213,7 +216,8 @@ func (a *App) ScrobbleService() (*service.ScrobbleService, error) {
 	}
 
 	repo := repository.NewScrobbleRepository(database)
-	a.scrobbleSvc = service.NewScrobbleService(repo, scrobbleProv, aliasSvc)
+	trackRepo := repository.NewTrackRepository(database)
+	a.scrobbleSvc = service.NewScrobbleService(repo, trackRepo, scrobbleProv, aliasSvc)
 	return a.scrobbleSvc, nil
 }
 
@@ -280,6 +284,26 @@ func (a *App) LibraryService() (*service.LibraryService, error) {
 	repo := repository.NewLibraryRepository(database)
 	a.librarySvc = service.NewLibraryService(repo, aliasSvc)
 	return a.librarySvc, nil
+}
+
+func (a *App) MilestoneService() (*service.MilestoneService, error) {
+	if a.milestoneSvc != nil {
+		return a.milestoneSvc, nil
+	}
+
+	database, err := a.DB()
+	if err != nil {
+		return nil, err
+	}
+
+	aliasSvc, err := a.AliasService()
+	if err != nil {
+		return nil, err
+	}
+
+	repo := repository.NewMilestoneRepository(database)
+	a.milestoneSvc = service.NewMilestoneService(repo, aliasSvc)
+	return a.milestoneSvc, nil
 }
 
 func (a *App) ResolverService() (*service.ResolverService, error) {
@@ -377,6 +401,46 @@ func (a *App) WrappedService() (*service.WrappedService, error) {
 	statsRepo := repository.NewStatsRepository(database)
 	a.wrappedSvc = service.NewWrappedService(statsRepo, statsSvc, topSvc, aliasSvc)
 	return a.wrappedSvc, nil
+}
+
+func (a *App) DedupeService() (*service.DedupeService, error) {
+	if a.dedupeSvc != nil {
+		return a.dedupeSvc, nil
+	}
+
+	database, err := a.DB()
+	if err != nil {
+		return nil, err
+	}
+
+	aliasSvc, err := a.AliasService()
+	if err != nil {
+		return nil, err
+	}
+
+	repo := repository.NewDedupeRepository(database)
+	a.dedupeSvc = service.NewDedupeService(repo, aliasSvc)
+	return a.dedupeSvc, nil
+}
+
+func (a *App) RemoteDedupeService() (*service.DedupeService, error) {
+	if a.remoteDedupeSvc != nil {
+		return a.remoteDedupeSvc, nil
+	}
+
+	remoteDB, err := a.RemoteDB()
+	if err != nil {
+		return nil, err
+	}
+
+	aliasSvc, err := a.AliasService()
+	if err != nil {
+		return nil, err
+	}
+
+	repo := repository.NewDedupeRepository(remoteDB)
+	a.remoteDedupeSvc = service.NewDedupeService(repo, aliasSvc)
+	return a.remoteDedupeSvc, nil
 }
 
 // Close closes all opened local and remote database connections.

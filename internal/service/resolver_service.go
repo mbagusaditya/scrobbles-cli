@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
 	"github.com/mbagusaditya/scrobbles-cli/internal/provider"
@@ -12,8 +11,7 @@ import (
 )
 
 const (
-	defaultResolveBatchSize  = 500
-	durationAPIRateLimitWait = 300 * time.Millisecond
+	defaultResolveBatchSize = 500
 )
 
 type ResolveProgressFunc func(p model.ResolveProgress)
@@ -179,19 +177,16 @@ func (s *ResolverService) buildInitialDurationCache(ctx context.Context) map[str
 }
 
 func (s *ResolverService) fetchDurationFromAPI(ctx context.Context, artist, canonicalTitle string) (int64, error) {
-	var durationMs int64
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 
 	info, err := s.metadata.GetTrackInfo(ctx, artist, canonicalTitle)
 	if err == nil && info.DurationMs > 0 {
-		durationMs = info.DurationMs
+		return info.DurationMs, nil
 	}
 
-	select {
-	case <-time.After(durationAPIRateLimitWait):
-		return durationMs, nil
-	case <-ctx.Done():
-		return 0, ctx.Err()
-	}
+	return 0, nil
 }
 
 func (s *ResolverService) resolveCanonicalTitle(artist, title string) string {
