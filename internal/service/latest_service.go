@@ -11,7 +11,7 @@ import (
 
 const defaultLatestLimit = 10
 
-// LatestService menangani pengambilan daftar entitas yang terakhir kali diputar.
+// LatestService retrieves the most recently played artists, albums, and tracks with alias merging.
 type LatestService struct {
 	repo  repository.LatestRepository
 	alias *AliasService
@@ -31,18 +31,70 @@ func normalizeLatestLimit(limit int) int {
 	return limit
 }
 
-// GetLatestArtists mengambil n artis unik terakhir yang diputar.
+// GetLatestArtists returns the N most recently played unique artists, merging artist alias variants.
 func (s *LatestService) GetLatestArtists(ctx context.Context, limit int) ([]model.LatestItem, error) {
-	return s.repo.GetLatestArtists(ctx, normalizeLatestLimit(limit))
+	limit = normalizeLatestLimit(limit)
+
+	rawItems, err := s.repo.GetAllArtistLastPlayed(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	merged := make(map[string]*model.LatestItem, len(rawItems))
+	for _, item := range rawItems {
+		canonicalArtist := s.resolveArtist(item.Name)
+		key := artistAliasKey(canonicalArtist)
+
+		if existing, ok := merged[key]; ok {
+			if item.PlayedAt.After(existing.PlayedAt) {
+				existing.PlayedAt = item.PlayedAt
+			}
+			existing.Name = canonicalArtist
+		} else {
+			merged[key] = &model.LatestItem{
+				Name:     canonicalArtist,
+				PlayedAt: item.PlayedAt,
+			}
+		}
+	}
+
+	return sortAndSliceLatest(merged, limit), nil
 }
 
-// GetLatestAlbums mengambil n album unik terakhir yang diputar.
+// GetLatestAlbums returns the N most recently played unique albums, merging artist alias variants.
 func (s *LatestService) GetLatestAlbums(ctx context.Context, limit int) ([]model.LatestItem, error) {
-	return s.repo.GetLatestAlbums(ctx, normalizeLatestLimit(limit))
+	limit = normalizeLatestLimit(limit)
+
+	rawItems, err := s.repo.GetAllAlbumLastPlayed(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	merged := make(map[string]*model.LatestItem, len(rawItems))
+	for _, item := range rawItems {
+		canonicalArtist := s.resolveArtist(item.Detail)
+		albumName := strings.TrimSpace(item.Name)
+		key := aliasKey(canonicalArtist, albumName)
+
+		if existing, ok := merged[key]; ok {
+			if item.PlayedAt.After(existing.PlayedAt) {
+				existing.PlayedAt = item.PlayedAt
+			}
+			existing.Name = albumName
+			existing.Detail = canonicalArtist
+		} else {
+			merged[key] = &model.LatestItem{
+				Name:     albumName,
+				Detail:   canonicalArtist,
+				PlayedAt: item.PlayedAt,
+			}
+		}
+	}
+
+	return sortAndSliceLatest(merged, limit), nil
 }
 
-// GetLatestTracks mengambil n trek unik terakhir yang diputar, menggabungkan
-// varian alias dan mempertahankan waktu putar paling baru (latest PlayedAt).
+// GetLatestTracks returns the N most recently played unique tracks, merging artist and track alias variants.
 func (s *LatestService) GetLatestTracks(ctx context.Context, limit int) ([]model.LatestItem, error) {
 	limit = normalizeLatestLimit(limit)
 
@@ -53,23 +105,29 @@ func (s *LatestService) GetLatestTracks(ctx context.Context, limit int) ([]model
 
 	merged := make(map[string]*model.LatestItem, len(rawItems))
 	for _, item := range rawItems {
-		canonicalTitle := s.resolveTitle(item.Detail, item.Name)
-		key := aliasKey(item.Detail, canonicalTitle)
+		canonicalArtist := s.resolveArtist(item.Detail)
+		canonicalTitle := s.resolveTitle(canonicalArtist, item.Name)
+		key := aliasKey(canonicalArtist, canonicalTitle)
 
 		if existing, ok := merged[key]; ok {
 			if item.PlayedAt.After(existing.PlayedAt) {
 				existing.PlayedAt = item.PlayedAt
 			}
 			existing.Name = canonicalTitle
+			existing.Detail = canonicalArtist
 		} else {
 			merged[key] = &model.LatestItem{
 				Name:     canonicalTitle,
-				Detail:   item.Detail,
+				Detail:   canonicalArtist,
 				PlayedAt: item.PlayedAt,
 			}
 		}
 	}
 
+	return sortAndSliceLatest(merged, limit), nil
+}
+
+func sortAndSliceLatest(merged map[string]*model.LatestItem, limit int) []model.LatestItem {
 	results := make([]model.LatestItem, 0, len(merged))
 	for _, item := range merged {
 		results = append(results, *item)
@@ -86,7 +144,14 @@ func (s *LatestService) GetLatestTracks(ctx context.Context, limit int) ([]model
 		results = results[:limit]
 	}
 
-	return results, nil
+	return results
+}
+
+func (s *LatestService) resolveArtist(artist string) string {
+	if s.alias != nil {
+		return s.alias.ResolveArtistName(artist)
+	}
+	return strings.TrimSpace(artist)
 }
 
 func (s *LatestService) resolveTitle(artist, title string) string {

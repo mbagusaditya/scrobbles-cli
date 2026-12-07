@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
@@ -100,7 +101,7 @@ func (s *WrappedService) Generate(ctx context.Context, filter model.WrappedFilte
 		title  string
 	}
 	dayTrackCounts := make(map[dayTrackKey]int)
-	dayTrackDisplay := make(map[dayTrackKey][2]string) // [artist, canonicalTitle]
+	dayTrackDisplay := make(map[dayTrackKey][2]string) // [canonicalArtist, canonicalTitle]
 
 	dailyCounts := make(map[string]int)
 
@@ -111,17 +112,18 @@ func (s *WrappedService) Generate(ctx context.Context, filter model.WrappedFilte
 		}
 
 		dateStr := t.Format("2006-01-02")
-		dailyCounts[dateStr]++ // count scrobbles per day
+		dailyCounts[dateStr]++
 
-		canonicalTitle := s.alias.ResolveTrackTitle(row.RawArtist, row.RawTitle)
+		canonicalArtist := s.resolveArtist(row.RawArtist)
+		canonicalTitle := s.resolveTrack(canonicalArtist, row.RawTitle)
 		k := dayTrackKey{
 			date:   dateStr,
-			artist: normalizeKey(row.RawArtist),
+			artist: normalizeKey(canonicalArtist),
 			title:  normalizeKey(canonicalTitle),
 		}
 		dayTrackCounts[k]++
 		if _, exists := dayTrackDisplay[k]; !exists {
-			dayTrackDisplay[k] = [2]string{row.RawArtist, canonicalTitle}
+			dayTrackDisplay[k] = [2]string{canonicalArtist, canonicalTitle}
 		}
 		return nil
 	})
@@ -161,7 +163,6 @@ func (s *WrappedService) Generate(ctx context.Context, filter model.WrappedFilte
 	}
 
 	// Compute longest consecutive playing days
-	// Compute longest consecutive playing days
 	var bestLen int
 	var bestStart string
 	if len(dailyCounts) > 0 {
@@ -198,6 +199,20 @@ func (s *WrappedService) Generate(ctx context.Context, filter model.WrappedFilte
 	}
 
 	return report, nil
+}
+
+func (s *WrappedService) resolveArtist(artist string) string {
+	if s.alias != nil {
+		return s.alias.ResolveArtistName(artist)
+	}
+	return strings.TrimSpace(artist)
+}
+
+func (s *WrappedService) resolveTrack(artist, title string) string {
+	if s.alias != nil {
+		return s.alias.ResolveTrackTitle(artist, title)
+	}
+	return strings.TrimSpace(title)
 }
 
 func attachSharePct(items []model.TopItem, totalScrobbles float64) []model.RankedShareItem {

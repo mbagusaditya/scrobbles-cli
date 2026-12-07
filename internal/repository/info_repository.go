@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// EntityPlayStats menampung ringkasan statistik putar personal sebuah entitas
-// dibandingkan terhadap total scrobble pada rentang waktu yang sama.
+// EntityPlayStats holds personal listening summary metrics for an entity
+// alongside total library scrobbles in the same time period.
 type EntityPlayStats struct {
 	UserPlays    int
 	TotalLibrary int
@@ -17,12 +17,12 @@ type EntityPlayStats struct {
 	LastHeard    time.Time
 }
 
-// InfoRepository mendefinisikan kontrak kueri statistik personal & deteksi artis
-// untuk subcommand info (track, artist, album).
+// InfoRepository defines personal play stats and artist discovery queries
+// for the info subcommands (track, artist, album).
 type InfoRepository interface {
-	GetArtistPlayStats(ctx context.Context, artist string, from, to time.Time) (*EntityPlayStats, error)
-	GetTrackPlayStats(ctx context.Context, artist string, titleVariants []string, from, to time.Time) (*EntityPlayStats, error)
-	GetAlbumPlayStats(ctx context.Context, artist, album string, from, to time.Time) (*EntityPlayStats, error)
+	GetArtistPlayStats(ctx context.Context, artistVariants []string, from, to time.Time) (*EntityPlayStats, error)
+	GetTrackPlayStats(ctx context.Context, artistVariants []string, titleVariants []string, from, to time.Time) (*EntityPlayStats, error)
+	GetAlbumPlayStats(ctx context.Context, artistVariants []string, album string, from, to time.Time) (*EntityPlayStats, error)
 	FindArtistsByTrackTitles(ctx context.Context, titleVariants []string) ([]string, error)
 	FindArtistsByAlbum(ctx context.Context, album string) ([]string, error)
 }
@@ -33,53 +33,63 @@ type sqlInfoRepository struct {
 	db *sql.DB
 }
 
-// NewInfoRepository membuat implementasi InfoRepository berbasis *sql.DB (SQLite/Turso).
+// NewInfoRepository creates a *sql.DB-backed InfoRepository implementation (SQLite/Turso).
 func NewInfoRepository(db *sql.DB) InfoRepository {
 	return &sqlInfoRepository{db: db}
 }
 
-func (r *sqlInfoRepository) GetArtistPlayStats(ctx context.Context, artist string, from, to time.Time) (*EntityPlayStats, error) {
-	return r.queryEntityStats(ctx, "raw_artist = ? COLLATE NOCASE", []any{artist}, from, to)
+func (r *sqlInfoRepository) GetArtistPlayStats(ctx context.Context, artistVariants []string, from, to time.Time) (*EntityPlayStats, error) {
+	if len(artistVariants) == 0 {
+		return &EntityPlayStats{}, nil
+	}
+
+	expr, args := buildInClause("raw_artist", artistVariants)
+	return r.queryEntityStats(ctx, expr, args, from, to)
 }
 
-func (r *sqlInfoRepository) GetTrackPlayStats(ctx context.Context, artist string, titleVariants []string, from, to time.Time) (*EntityPlayStats, error) {
+func (r *sqlInfoRepository) GetTrackPlayStats(ctx context.Context, artistVariants []string, titleVariants []string, from, to time.Time) (*EntityPlayStats, error) {
 	if len(titleVariants) == 0 {
 		return &EntityPlayStats{}, nil
 	}
 
-	placeholders := make([]string, len(titleVariants))
-	args := make([]any, 0, len(titleVariants)+1)
-	for i, title := range titleVariants {
-		placeholders[i] = "?"
-		args = append(args, title)
-	}
+	titleExpr, titleArgs := buildInClause("raw_title", titleVariants)
+	conditions := []string{titleExpr}
+	args := append([]any{}, titleArgs...)
 
-	conditions := []string{
-		fmt.Sprintf("raw_title COLLATE NOCASE IN (%s)", strings.Join(placeholders, ", ")),
-	}
-
-	if artist != "" {
-		conditions = append(conditions, "raw_artist = ? COLLATE NOCASE")
-		args = append(args, artist)
+	if len(artistVariants) > 0 {
+		artistExpr, artistArgs := buildInClause("raw_artist", artistVariants)
+		conditions = append(conditions, artistExpr)
+		args = append(args, artistArgs...)
 	}
 
 	return r.queryEntityStats(ctx, strings.Join(conditions, " AND "), args, from, to)
 }
 
-func (r *sqlInfoRepository) GetAlbumPlayStats(ctx context.Context, artist, album string, from, to time.Time) (*EntityPlayStats, error) {
+func (r *sqlInfoRepository) GetAlbumPlayStats(ctx context.Context, artistVariants []string, album string, from, to time.Time) (*EntityPlayStats, error) {
 	conditions := []string{"raw_album = ? COLLATE NOCASE"}
 	args := []any{album}
 
-	if artist != "" {
-		conditions = append(conditions, "raw_artist = ? COLLATE NOCASE")
-		args = append(args, artist)
+	if len(artistVariants) > 0 {
+		artistExpr, artistArgs := buildInClause("raw_artist", artistVariants)
+		conditions = append(conditions, artistExpr)
+		args = append(args, artistArgs...)
 	}
 
 	return r.queryEntityStats(ctx, strings.Join(conditions, " AND "), args, from, to)
 }
 
-// queryEntityStats mengeksekusi 1 kueri agregasi kondisional (CASE WHEN) untuk menghitung
-// total pustaka dan statistik entitas sekaligus dalam satu round-trip database.
+func buildInClause(column string, values []string) (string, []any) {
+	placeholders := make([]string, len(values))
+	args := make([]any, len(values))
+	for i, val := range values {
+		placeholders[i] = "?"
+		args[i] = val
+	}
+	return fmt.Sprintf("%s COLLATE NOCASE IN (%s)", column, strings.Join(placeholders, ", ")), args
+}
+
+// queryEntityStats executes a single conditional aggregation query (CASE WHEN) to compute
+// total library scrobbles and entity metrics in one database round-trip.
 func (r *sqlInfoRepository) queryEntityStats(ctx context.Context, matchExpr string, matchArgs []any, from, to time.Time) (*EntityPlayStats, error) {
 	var timeConds []string
 	var timeArgs []any
@@ -108,7 +118,6 @@ func (r *sqlInfoRepository) queryEntityStats(ctx context.Context, matchExpr stri
 		%s
 	`, matchExpr, matchExpr, matchExpr, whereClause)
 
-	// Susun argumen sesuai urutan kemunculan placeholder (?) di SELECT lalu WHERE
 	args := make([]any, 0, len(matchArgs)*3+len(timeArgs))
 	args = append(args, matchArgs...)
 	args = append(args, matchArgs...)
@@ -119,7 +128,7 @@ func (r *sqlInfoRepository) queryEntityStats(ctx context.Context, matchExpr stri
 	var minPlayed, maxPlayed sql.NullInt64
 
 	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&totalLib, &userPlays, &minPlayed, &maxPlayed); err != nil {
-		return nil, fmt.Errorf("gagal query statistik entitas: %w", err)
+		return nil, fmt.Errorf("failed to query entity stats: %w", err)
 	}
 
 	stats := &EntityPlayStats{
@@ -141,18 +150,12 @@ func (r *sqlInfoRepository) FindArtistsByTrackTitles(ctx context.Context, titleV
 		return nil, nil
 	}
 
-	placeholders := make([]string, len(titleVariants))
-	args := make([]any, len(titleVariants))
-	for i, t := range titleVariants {
-		placeholders[i] = "?"
-		args[i] = t
-	}
-
+	expr, args := buildInClause("raw_title", titleVariants)
 	query := fmt.Sprintf(`
 		SELECT DISTINCT raw_artist
 		FROM scrobble_logs
-		WHERE raw_title COLLATE NOCASE IN (%s)
-	`, strings.Join(placeholders, ", "))
+		WHERE %s
+	`, expr)
 
 	return r.queryDistinctStrings(ctx, query, args...)
 }

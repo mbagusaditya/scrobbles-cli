@@ -12,19 +12,20 @@
 
 ## Development Timeline
 
-| Version | Milestone                                                   | Status    |
-| ------- | ----------------------------------------------------------- | --------- |
-| v1.0.0  | Initial Release                                             | Completed |
-| v1.1.0  | XDG Base Directory Support                                  | Completed |
-| v1.2.0  | Artist, Album, and Latest Scrobbles                         | Completed |
-| v1.3.0  | Track Statistics and Command Improvements                   | Completed |
-| v1.4.0  | Listening Statistics and Background Sync                    | Completed |
-| v1.5.0  | Library Browser and Information                             | Completed |
-| v1.6.0  | Data Accuracy and Architecture Improvements                 | Completed |
-| v1.7.0  | Local-First Architecture                                    | Completed |
-| v1.8.0  | Retrospective Music Wrapped                                 | Completed |
-| v2.0.0  | Multi-Provider Migration, CLI Config, Backfill & English UI | Completed |
-| v2.1.0  | Date Range Builder, Relative Presets & Rocksky Provider     | Completed |
+| Version | Milestone                                                     | Status    |
+| ------- | ------------------------------------------------------------- | --------- |
+| v1.0.0  | Initial Release                                               | Completed |
+| v1.1.0  | XDG Base Directory Support                                    | Completed |
+| v1.2.0  | Artist, Album, and Latest Scrobbles                           | Completed |
+| v1.3.0  | Track Statistics and Command Improvements                     | Completed |
+| v1.4.0  | Listening Statistics and Background Sync                      | Completed |
+| v1.5.0  | Library Browser and Information                               | Completed |
+| v1.6.0  | Data Accuracy and Architecture Improvements                   | Completed |
+| v1.7.0  | Local-First Architecture                                      | Completed |
+| v1.8.0  | Retrospective Music Wrapped                                   | Completed |
+| v2.0.0  | Multi-Provider Migration, CLI Config, Backfill & English UI   | Completed |
+| v2.1.0  | Date Range Builder, Relative Presets & Rocksky Provider       | Completed |
+| v2.2.0  | Duplicate Scrobble Cleanup, Milestones & Artist Alias Support | Currently |
 
 ## Release History
 
@@ -98,6 +99,12 @@
 - **Wrapped JSON Export & Clipboard Copy (`--json`, `--copy`):** Added structured `snake_case` JSON output and zero-dependency cross-platform UTF-8 clipboard support to `scrobbles wrapped`, alongside fixing consecutive-day `longest_streak` calculation in `WrappedService`.
 - **Stats Duration Display Polish:** Refined `scrobbles stats` duration formatting so complete or near-complete duration coverage (`ActualDurationCount == TotalScrobbles || ActualDurationRatio >= 99.95`) omits the approximate `~` prefix and `[100.0% actual duration]` suffix.
 
+### v2.2.0 — Duplicate Scrobble Cleanup, Milestones & Artist Alias Support
+
+- **Duplicate Scrobble Cleanup (`scrobbles dedupe`):** Added chronological cluster detection to identify and clean up duplicate scrobble records within a configurable `--window` (default `30s`) caused by cross-provider timestamp drift or alias variants, retaining the richest metadata record (`track_id` and `raw_album`).
+- **Chronological Scrobble Milestones (`scrobbles milestone`):** Added milestone tracking to inspect every N-th scrobble (`--step`, default `1000`) or query an exact chronological scrobble position (`--at`).
+- **v2.2.1:** Extended `aliases.json` and `AliasService` with **Artist Name Alias Normalization** (`scrobbles alias artist add|list|remove`), merging canonical artist variants across `top`, `stats`, `info`, `latest`, `list`, `wrapped`, `sync`, `resolve`, `dedupe`, and `milestone` without mutating raw database rows.
+
 ---
 
-_Last updated: December 6, 2026_
+_Last updated: December 8, 2026_

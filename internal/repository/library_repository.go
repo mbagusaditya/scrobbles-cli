@@ -8,16 +8,16 @@ import (
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
 )
 
-// LibraryRepository mendefinisikan kontrak kueri katalog unik (artists, albums, tracks).
+// LibraryRepository defines queries for browsing unique catalog entities (artists, albums, tracks).
 type LibraryRepository interface {
-	CountUniqueArtists(ctx context.Context) (int, error)
-	FetchPagedArtists(ctx context.Context, limit, offset int) ([]model.LibraryItem, error)
-
-	CountUniqueAlbums(ctx context.Context) (int, error)
-	FetchPagedAlbums(ctx context.Context, limit, offset int) ([]model.LibraryItem, error)
-
-	// FetchAllTrackCounts mengambil agregasi mentah (title, artist, play_count)
-	// agar dapat digabungkan berdasarkan aturan AliasService di layer service.
+	// FetchAllArtistCounts retrieves unpaginated raw artist play counts so artist alias variants
+	// can be merged in the service layer.
+	FetchAllArtistCounts(ctx context.Context) ([]model.LibraryItem, error)
+	// FetchAllAlbumCounts retrieves unpaginated raw (album, artist) play counts so artist alias variants
+	// can be merged in the service layer.
+	FetchAllAlbumCounts(ctx context.Context) ([]model.LibraryItem, error)
+	// FetchAllTrackCounts retrieves unpaginated raw (title, artist, play_count) rows
+	// so alias variants can be merged in the service layer.
 	FetchAllTrackCounts(ctx context.Context) ([]model.LibraryItem, error)
 }
 
@@ -27,36 +27,21 @@ type sqlLibraryRepository struct {
 	db *sql.DB
 }
 
-// NewLibraryRepository membuat implementasi LibraryRepository berbasis *sql.DB (SQLite/Turso).
+// NewLibraryRepository creates a *sql.DB-backed LibraryRepository implementation (SQLite/Turso).
 func NewLibraryRepository(db *sql.DB) LibraryRepository {
 	return &sqlLibraryRepository{db: db}
 }
 
-func (r *sqlLibraryRepository) CountUniqueArtists(ctx context.Context) (int, error) {
-	const query = `
-		SELECT COUNT(DISTINCT LOWER(TRIM(raw_artist)))
-		FROM scrobble_logs
-		WHERE TRIM(raw_artist) != ''
-	`
-	var total int
-	if err := r.db.QueryRowContext(ctx, query).Scan(&total); err != nil {
-		return 0, fmt.Errorf("gagal menghitung total artists di pustaka: %w", err)
-	}
-	return total, nil
-}
-
-func (r *sqlLibraryRepository) FetchPagedArtists(ctx context.Context, limit, offset int) ([]model.LibraryItem, error) {
+func (r *sqlLibraryRepository) FetchAllArtistCounts(ctx context.Context) ([]model.LibraryItem, error) {
 	const query = `
 		SELECT MIN(TRIM(raw_artist)), COUNT(*) AS play_count
 		FROM scrobble_logs
 		WHERE TRIM(raw_artist) != ''
 		GROUP BY LOWER(TRIM(raw_artist))
-		ORDER BY MIN(TRIM(raw_artist)) COLLATE NOCASE ASC
-		LIMIT ? OFFSET ?
 	`
-	rows, err := r.db.QueryContext(ctx, query, limit, offset)
+	rows, err := r.db.QueryContext(ctx, query)
 	if err != nil {
-		return nil, fmt.Errorf("gagal query list library artists: %w", err)
+		return nil, fmt.Errorf("failed to query library artists: %w", err)
 	}
 	defer rows.Close()
 
@@ -64,43 +49,25 @@ func (r *sqlLibraryRepository) FetchPagedArtists(ctx context.Context, limit, off
 	for rows.Next() {
 		var item model.LibraryItem
 		if err := rows.Scan(&item.Name, &item.TotalPlays); err != nil {
-			return nil, fmt.Errorf("gagal scan baris library artist: %w", err)
+			return nil, fmt.Errorf("failed to scan library artist row: %w", err)
 		}
 		items = append(items, item)
 	}
 
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterasi library artists: %w", err)
+		return nil, fmt.Errorf("error iterating library artists: %w", err)
 	}
 	return items, nil
 }
 
-func (r *sqlLibraryRepository) CountUniqueAlbums(ctx context.Context) (int, error) {
-	const query = `
-		SELECT COUNT(*) FROM (
-			SELECT LOWER(TRIM(raw_album)), LOWER(TRIM(raw_artist))
-			FROM scrobble_logs
-			WHERE raw_album IS NOT NULL AND TRIM(raw_album) != ''
-			GROUP BY LOWER(TRIM(raw_album)), LOWER(TRIM(raw_artist))
-		)
-	`
-	var total int
-	if err := r.db.QueryRowContext(ctx, query).Scan(&total); err != nil {
-		return 0, fmt.Errorf("gagal menghitung total albums di pustaka: %w", err)
-	}
-	return total, nil
-}
-
-func (r *sqlLibraryRepository) FetchPagedAlbums(ctx context.Context, limit, offset int) ([]model.LibraryItem, error) {
+func (r *sqlLibraryRepository) FetchAllAlbumCounts(ctx context.Context) ([]model.LibraryItem, error) {
 	const query = `
 		SELECT MIN(TRIM(raw_album)), MIN(TRIM(raw_artist)), COUNT(*) AS play_count
 		FROM scrobble_logs
 		WHERE raw_album IS NOT NULL AND TRIM(raw_album) != ''
 		GROUP BY LOWER(TRIM(raw_album)), LOWER(TRIM(raw_artist))
-		ORDER BY MIN(TRIM(raw_album)) COLLATE NOCASE ASC, MIN(TRIM(raw_artist)) COLLATE NOCASE ASC
-		LIMIT ? OFFSET ?
 	`
-	return r.scanTrackOrAlbumRows(ctx, query, limit, offset)
+	return r.scanTrackOrAlbumRows(ctx, query)
 }
 
 func (r *sqlLibraryRepository) FetchAllTrackCounts(ctx context.Context) ([]model.LibraryItem, error) {
@@ -116,7 +83,7 @@ func (r *sqlLibraryRepository) FetchAllTrackCounts(ctx context.Context) ([]model
 func (r *sqlLibraryRepository) scanTrackOrAlbumRows(ctx context.Context, query string, args ...any) ([]model.LibraryItem, error) {
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("gagal query library items: %w", err)
+		return nil, fmt.Errorf("failed to query library items: %w", err)
 	}
 	defer rows.Close()
 
@@ -124,13 +91,13 @@ func (r *sqlLibraryRepository) scanTrackOrAlbumRows(ctx context.Context, query s
 	for rows.Next() {
 		var item model.LibraryItem
 		if err := rows.Scan(&item.Name, &item.Detail, &item.TotalPlays); err != nil {
-			return nil, fmt.Errorf("gagal scan baris library item: %w", err)
+			return nil, fmt.Errorf("failed to scan library item row: %w", err)
 		}
 		items = append(items, item)
 	}
 
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterasi library items: %w", err)
+		return nil, fmt.Errorf("error iterating library items: %w", err)
 	}
 	return items, nil
 }

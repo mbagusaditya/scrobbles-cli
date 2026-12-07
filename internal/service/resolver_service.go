@@ -121,13 +121,14 @@ func (s *ResolverService) SyncTrackDurations(ctx context.Context, onProgress Dur
 		}
 
 		res.Processed++
-		canonicalTitle := s.resolveCanonicalTitle(item.Artist, item.Title)
-		cacheKey := aliasKey(item.Artist, canonicalTitle)
+		canonicalArtist := s.resolveCanonicalArtist(item.Artist)
+		canonicalTitle := s.resolveCanonicalTitle(canonicalArtist, item.Title)
+		cacheKey := aliasKey(canonicalArtist, canonicalTitle)
 
 		durationMs, cached := durationCache[cacheKey]
 		if !cached {
 			var fetchErr error
-			durationMs, fetchErr = s.fetchDurationFromAPI(ctx, item.Artist, canonicalTitle)
+			durationMs, fetchErr = s.fetchDurationFromAPI(ctx, canonicalArtist, canonicalTitle)
 			if fetchErr != nil {
 				return res, fetchErr
 			}
@@ -148,7 +149,7 @@ func (s *ResolverService) SyncTrackDurations(ctx context.Context, onProgress Dur
 			onProgress(model.DurationProgress{
 				Current:    i + 1,
 				Total:      total,
-				Artist:     item.Artist,
+				Artist:     canonicalArtist,
 				Title:      item.Title,
 				DurationMs: durationMs,
 				Found:      found,
@@ -169,8 +170,9 @@ func (s *ResolverService) buildInitialDurationCache(ctx context.Context) map[str
 	for rawKey, durMs := range known {
 		parts := strings.SplitN(rawKey, "\x00", 2)
 		if len(parts) == 2 {
-			canonicalTitle := s.resolveCanonicalTitle(parts[0], parts[1])
-			cache[aliasKey(parts[0], canonicalTitle)] = durMs
+			canonicalArtist := s.resolveCanonicalArtist(parts[0])
+			canonicalTitle := s.resolveCanonicalTitle(canonicalArtist, parts[1])
+			cache[aliasKey(canonicalArtist, canonicalTitle)] = durMs
 		}
 	}
 	return cache
@@ -187,6 +189,13 @@ func (s *ResolverService) fetchDurationFromAPI(ctx context.Context, artist, cano
 	}
 
 	return 0, nil
+}
+
+func (s *ResolverService) resolveCanonicalArtist(artist string) string {
+	if s.alias != nil {
+		return s.alias.ResolveArtistName(artist)
+	}
+	return strings.TrimSpace(artist)
 }
 
 func (s *ResolverService) resolveCanonicalTitle(artist, title string) string {

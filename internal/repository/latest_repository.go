@@ -9,12 +9,16 @@ import (
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
 )
 
-// LatestRepository mendefinisikan kontrak kueri riwayat pemutaran terakhir per entitas.
+// LatestRepository defines queries for the most recently played entities.
 type LatestRepository interface {
-	GetLatestArtists(ctx context.Context, limit int) ([]model.LatestItem, error)
-	GetLatestAlbums(ctx context.Context, limit int) ([]model.LatestItem, error)
-	// GetAllTrackLastPlayed mengambil waktu putar terakhir per kombinasi unik (artist, title)
-	// tanpa LIMIT SQL agar penggabungan varian alias di layer service akurat.
+	// GetAllArtistLastPlayed fetches the latest play timestamp per unique raw_artist
+	// without SQL LIMIT so artist alias variants can be merged accurately in the service layer.
+	GetAllArtistLastPlayed(ctx context.Context) ([]model.LatestItem, error)
+	// GetAllAlbumLastPlayed fetches the latest play timestamp per unique (album, artist)
+	// without SQL LIMIT so artist alias variants can be merged accurately in the service layer.
+	GetAllAlbumLastPlayed(ctx context.Context) ([]model.LatestItem, error)
+	// GetAllTrackLastPlayed fetches the latest play timestamp per unique (artist, title)
+	// without SQL LIMIT so alias variants can be merged accurately in the service layer.
 	GetAllTrackLastPlayed(ctx context.Context) ([]model.LatestItem, error)
 }
 
@@ -24,33 +28,29 @@ type sqlLatestRepository struct {
 	db *sql.DB
 }
 
-// NewLatestRepository membuat implementasi LatestRepository berbasis *sql.DB (SQLite/Turso).
+// NewLatestRepository creates a *sql.DB-backed LatestRepository implementation (SQLite/Turso).
 func NewLatestRepository(db *sql.DB) LatestRepository {
 	return &sqlLatestRepository{db: db}
 }
 
-func (r *sqlLatestRepository) GetLatestArtists(ctx context.Context, limit int) ([]model.LatestItem, error) {
+func (r *sqlLatestRepository) GetAllArtistLastPlayed(ctx context.Context) ([]model.LatestItem, error) {
 	const query = `
 		SELECT MIN(TRIM(raw_artist)), '', MAX(played_at) AS last_played
 		FROM scrobble_logs
 		WHERE TRIM(raw_artist) != ''
 		GROUP BY LOWER(TRIM(raw_artist))
-		ORDER BY last_played DESC
-		LIMIT ?
 	`
-	return r.queryLatestItems(ctx, query, limit)
+	return r.queryLatestItems(ctx, query)
 }
 
-func (r *sqlLatestRepository) GetLatestAlbums(ctx context.Context, limit int) ([]model.LatestItem, error) {
+func (r *sqlLatestRepository) GetAllAlbumLastPlayed(ctx context.Context) ([]model.LatestItem, error) {
 	const query = `
 		SELECT MIN(TRIM(raw_album)), MIN(TRIM(raw_artist)), MAX(played_at) AS last_played
 		FROM scrobble_logs
 		WHERE raw_album IS NOT NULL AND TRIM(raw_album) != ''
 		GROUP BY LOWER(TRIM(raw_album)), LOWER(TRIM(raw_artist))
-		ORDER BY last_played DESC
-		LIMIT ?
 	`
-	return r.queryLatestItems(ctx, query, limit)
+	return r.queryLatestItems(ctx, query)
 }
 
 func (r *sqlLatestRepository) GetAllTrackLastPlayed(ctx context.Context) ([]model.LatestItem, error) {
@@ -66,7 +66,7 @@ func (r *sqlLatestRepository) GetAllTrackLastPlayed(ctx context.Context) ([]mode
 func (r *sqlLatestRepository) queryLatestItems(ctx context.Context, query string, args ...any) ([]model.LatestItem, error) {
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("gagal query latest items: %w", err)
+		return nil, fmt.Errorf("failed to query latest items: %w", err)
 	}
 	defer rows.Close()
 
@@ -75,7 +75,7 @@ func (r *sqlLatestRepository) queryLatestItems(ctx context.Context, query string
 		var name, detail string
 		var epoch int64
 		if err := rows.Scan(&name, &detail, &epoch); err != nil {
-			return nil, fmt.Errorf("gagal membaca baris latest item: %w", err)
+			return nil, fmt.Errorf("failed to read latest item row: %w", err)
 		}
 		items = append(items, model.LatestItem{
 			Name:     name,
@@ -85,7 +85,7 @@ func (r *sqlLatestRepository) queryLatestItems(ctx context.Context, query string
 	}
 
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterasi latest items: %w", err)
+		return nil, fmt.Errorf("error iterating latest items: %w", err)
 	}
 
 	return items, nil

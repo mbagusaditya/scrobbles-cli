@@ -32,22 +32,31 @@ using a local-first SQLite database with explicit Turso Cloud replication.
   providers (`LISTENBRAINZ`, `TEALFM`, `ROCKSKY`, `LASTFM`) and credentials
   directly from the terminal in `~/.config/scrobbles/config.json`,
   with automatic `.env` fallback.
-- **Track Alias Normalization (`alias`):** Maps alternate track titles
-  (translations, remasters, regional variants) to canonical titles so
-  plays, durations, and rankings merge cleanly across all commands.
+- **Artist & Track Alias Normalization (`alias`):** Maps alternate artist
+  names (native scripts, romanizations) and track titles (translations,
+  remasters, regional variants) to canonical names in `~/.config/scrobbles/aliases.json`
+  so plays, durations, and rankings merge cleanly across all commands without
+  mutating historical records.
 - **Relational Entity Resolution & Duration Sync (`resolve`):** Links
   raw scrobble logs to normalized `artists` and `tracks` tables in
   transactional batches and enriches tracks with actual durations
   (`duration_ms`) from metadata providers (with automatic Last.fm
   fallback when `LASTFM_API_KEY` is configured).
+- **Cross-Provider Duplicate Cleanup (`dedupe`):** Detects and removes
+  duplicate scrobble logs caused by cross-provider timestamp drift or
+  artist/track alias variants within a configurable time window, keeping
+  the richest metadata record.
 - **Comprehensive Listening Analytics (`stats`, `top`, `latest`,
-  `list`, `info`, `history`, `wrapped`):**
+  `list`, `info`, `history`, `milestone`, `wrapped`):**
     - Total listening time (using actual track durations with
       automatic fallback), active days, daily averages, peak listening
       day/hour, and repeat ratio.
-    - Top tracks, artists, and albums over any date window.
+    - Top tracks, artists, and albums over any date window with automatic
+      artist and track alias merging.
     - Combined catalog metadata (tags, listeners, summary) paired with
       personal listening history and library share ratio.
+    - Chronological scrobble milestones (`milestone`) at customizable intervals
+      or exact scrobble positions.
     - Retrospective yearly, monthly, and custom `--date` `wrapped` reports
       with structured `--json` export and cross-platform UTF-8 `--copy`
       clipboard integration.
@@ -74,6 +83,7 @@ Clone the repository:
 ```bash
 git clone [https://github.com/mbagusaditya/scrobbles-cli.git](https://github.com/mbagusaditya/scrobbles-cli.git)
 cd scrobbles-cli
+
 ```
 
 Run the automated build and installation script:
@@ -101,6 +111,7 @@ your shell configuration file (`~/.bashrc` or `~/.zshrc`):
 
 ```bash
 export PATH="$HOME/.local/bin:$PATH"
+
 ```
 
 Reload your shell configuration or open a new terminal, then verify
@@ -108,6 +119,7 @@ the installation:
 
 ```bash
 scrobbles version
+
 ```
 
 ### Manual Build
@@ -118,6 +130,7 @@ installation script:
 ```bash
 go build -o scrobbles .
 mv scrobbles ~/.local/bin/
+
 ```
 
 ## Configuration
@@ -191,9 +204,10 @@ scrobbles sync --date 2026-05-01+5d
 
 # Sync explicit YYYY-MM-DD boundaries
 scrobbles sync --from 2026-11-01 --to 2026-11-07
+
 ```
 
-### 2. Resolve Entities & Sync Track Durations
+### 2. Resolve Entities & Deduplicate Logs
 
 ```bash
 # Link raw scrobbles to normalized artists & tracks tables
@@ -201,22 +215,37 @@ scrobbles resolve
 
 # Fetch missing track durations from metadata providers
 scrobbles resolve --durations
+
+# Preview duplicate scrobbles within a 30s window (dry-run)
+scrobbles dedupe
+
+# Remove detected duplicates permanently
+scrobbles dedupe --apply --window 45s
+
 ```
 
-### 3. Manage Track Aliases
+### 3. Manage Artist & Track Aliases
 
 ```bash
-# Add a canonical title mapping
+# Add a canonical artist name mapping
+scrobbles alias artist add --from "トゲナシトゲアリ" --to "TOGENASHI TOGEARI"
+
+# List or remove artist alias rules
+scrobbles alias artist list
+scrobbles alias artist remove 1
+
+# Add a canonical track title mapping
 scrobbles alias add --artist "MyGO!!!!!" --from "Sunday" --to "騒混出"
 
-# List configured track aliases
+# List all configured artist and track aliases
 scrobbles alias list
 
-# Remove an alias rule by index
+# Remove a track alias rule by index
 scrobbles alias remove 1
+
 ```
 
-### 4. Inspect Listening Statistics, Rankings & Wrapped
+### 4. Inspect Listening Statistics, Rankings, Milestones & Wrapped
 
 ```bash
 # Overall listening summary (total duration, active days, peak day/hour, repeat ratio)
@@ -234,6 +263,11 @@ scrobbles top album --date "2026-05 -3m"
 scrobbles latest track
 scrobbles latest artist
 scrobbles latest album
+
+# Chronological scrobble milestones
+scrobbles milestone
+scrobbles milestone --step 5000
+scrobbles milestone --at 25000
 
 # Yearly, monthly, or custom date-range retrospective Wrapped report
 scrobbles wrapped --year 2026
@@ -258,8 +292,9 @@ scrobbles list album
 
 # View combined catalog metadata + personal play statistics
 scrobbles info track "騒混出" --artist "MyGO!!!!!"
-scrobbles info artist "MyGO!!!!!"
+scrobbles info artist "TOGENASHI TOGEARI"
 scrobbles info album "迷跡波" --artist "MyGO!!!!!"
+
 ```
 
 ## Database Architecture: Local-First & Turso Replication
@@ -267,9 +302,9 @@ scrobbles info album "迷跡波" --artist "MyGO!!!!!"
 Starting from **v1.7.0**, `scrobbles-cli` adopts a local-first
 database architecture.
 
-All daily commands (`sync`, `resolve`, `stats`, `top`, `latest`,
-`list`, `info`, `history`, and `wrapped`) operate entirely on the local
-SQLite database using `modernc.org/sqlite` in WAL mode.
+All daily commands (`sync`, `resolve`, `dedupe`, `stats`, `top`, `latest`,
+`list`, `info`, `history`, `milestone`, and `wrapped`) operate entirely on
+the local SQLite database using `modernc.org/sqlite` in WAL mode.
 
 Database tables and indexes are initialized automatically when a
 command is executed for the first time. No manual migration is required.
@@ -300,6 +335,7 @@ scrobbles db pull --backfill
 
 # 5. Compare row counts and latest scrobble timestamps
 scrobbles db status
+
 ```
 
 ### Available Flags

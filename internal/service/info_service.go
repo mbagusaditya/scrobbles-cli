@@ -25,22 +25,24 @@ func NewInfoService(repo repository.InfoRepository, metadata provider.MetadataPr
 	}
 }
 
-// GetArtistInfo retrieves artist statistics from the local repository enriched with public catalog metadata.
+// GetArtistInfo retrieves artist statistics across all artist alias variants enriched with public catalog metadata.
 func (s *InfoService) GetArtistInfo(ctx context.Context, filter model.InfoFilter) (*model.EntityInfoResult, error) {
-	artistName := strings.TrimSpace(filter.Query)
-	if artistName == "" {
+	rawArtist := strings.TrimSpace(filter.Query)
+	if rawArtist == "" {
 		return nil, fmt.Errorf("artist name cannot be empty")
 	}
 
-	stat, err := s.repo.GetArtistPlayStats(ctx, artistName, filter.From, filter.To)
+	canonicalArtist, artistVariants := s.expandArtistVariants(rawArtist)
+
+	stat, err := s.repo.GetArtistPlayStats(ctx, artistVariants, filter.From, filter.To)
 	if err != nil {
 		return nil, err
 	}
 
-	res := buildBaseInfoResult("Artist", artistName, "", stat)
+	res := buildBaseInfoResult("Artist", canonicalArtist, "", stat)
 
 	if s.metadata != nil {
-		if apiInfo, err := s.metadata.GetArtistInfo(ctx, artistName); err == nil {
+		if apiInfo, err := s.metadata.GetArtistInfo(ctx, canonicalArtist); err == nil {
 			applyArtistMetadata(res, apiInfo)
 		}
 	}
@@ -48,42 +50,42 @@ func (s *InfoService) GetArtistInfo(ctx context.Context, filter model.InfoFilter
 	return res, nil
 }
 
-// GetTrackInfo retrieves track statistics and metadata, supporting alias expansion and automatic artist detection.
+// GetTrackInfo retrieves track statistics and metadata, supporting artist + track alias expansion and artist detection.
 func (s *InfoService) GetTrackInfo(ctx context.Context, filter model.InfoFilter) (*model.EntityInfoResult, error) {
 	rawQuery := strings.TrimSpace(filter.Query)
-	artistName := strings.TrimSpace(filter.Artist)
+	rawArtist := strings.TrimSpace(filter.Artist)
 
 	if rawQuery == "" {
 		return nil, fmt.Errorf("track name cannot be empty")
 	}
 
-	canonicalTitle, titleVariants := s.expandTrackVariants(artistName, rawQuery)
+	canonicalArtist, artistVariants := s.expandArtistVariants(rawArtist)
+	canonicalTitle, titleVariants := s.expandTrackVariants(canonicalArtist, rawQuery)
 
-	if artistName == "" {
+	if canonicalArtist == "" {
 		candidates, err := s.repo.FindArtistsByTrackTitles(ctx, titleVariants)
 		if err != nil {
 			return nil, err
 		}
-		detected, err := pickSingleArtist("track", canonicalTitle, candidates)
+		detected, err := s.pickSingleCanonicalArtist("track", canonicalTitle, candidates)
 		if err != nil {
 			return nil, err
 		}
-		artistName = detected
-
-		if artistName != "" {
-			canonicalTitle, titleVariants = s.expandTrackVariants(artistName, rawQuery)
+		if detected != "" {
+			canonicalArtist, artistVariants = s.expandArtistVariants(detected)
+			canonicalTitle, titleVariants = s.expandTrackVariants(canonicalArtist, rawQuery)
 		}
 	}
 
-	stat, err := s.repo.GetTrackPlayStats(ctx, artistName, titleVariants, filter.From, filter.To)
+	stat, err := s.repo.GetTrackPlayStats(ctx, artistVariants, titleVariants, filter.From, filter.To)
 	if err != nil {
 		return nil, err
 	}
 
-	res := buildBaseInfoResult("Track", canonicalTitle, artistName, stat)
+	res := buildBaseInfoResult("Track", canonicalTitle, canonicalArtist, stat)
 
-	if artistName != "" && s.metadata != nil {
-		if apiInfo, err := s.metadata.GetTrackInfo(ctx, artistName, canonicalTitle); err == nil {
+	if canonicalArtist != "" && s.metadata != nil {
+		if apiInfo, err := s.metadata.GetTrackInfo(ctx, canonicalArtist, canonicalTitle); err == nil {
 			applyTrackMetadata(res, apiInfo)
 		}
 	}
@@ -91,41 +93,56 @@ func (s *InfoService) GetTrackInfo(ctx context.Context, filter model.InfoFilter)
 	return res, nil
 }
 
-// GetAlbumInfo retrieves album statistics and public catalog metadata.
+// GetAlbumInfo retrieves album statistics across artist alias variants and public catalog metadata.
 func (s *InfoService) GetAlbumInfo(ctx context.Context, filter model.InfoFilter) (*model.EntityInfoResult, error) {
 	albumName := strings.TrimSpace(filter.Query)
-	artistName := strings.TrimSpace(filter.Artist)
+	rawArtist := strings.TrimSpace(filter.Artist)
 
 	if albumName == "" {
 		return nil, fmt.Errorf("album name cannot be empty")
 	}
 
-	if artistName == "" {
+	canonicalArtist, artistVariants := s.expandArtistVariants(rawArtist)
+
+	if canonicalArtist == "" {
 		candidates, err := s.repo.FindArtistsByAlbum(ctx, albumName)
 		if err != nil {
 			return nil, err
 		}
-		detected, err := pickSingleArtist("album", albumName, candidates)
+		detected, err := s.pickSingleCanonicalArtist("album", albumName, candidates)
 		if err != nil {
 			return nil, err
 		}
-		artistName = detected
+		if detected != "" {
+			canonicalArtist, artistVariants = s.expandArtistVariants(detected)
+		}
 	}
 
-	stat, err := s.repo.GetAlbumPlayStats(ctx, artistName, albumName, filter.From, filter.To)
+	stat, err := s.repo.GetAlbumPlayStats(ctx, artistVariants, albumName, filter.From, filter.To)
 	if err != nil {
 		return nil, err
 	}
 
-	res := buildBaseInfoResult("Album", albumName, artistName, stat)
+	res := buildBaseInfoResult("Album", albumName, canonicalArtist, stat)
 
-	if artistName != "" && s.metadata != nil {
-		if apiInfo, err := s.metadata.GetAlbumInfo(ctx, artistName, albumName); err == nil {
+	if canonicalArtist != "" && s.metadata != nil {
+		if apiInfo, err := s.metadata.GetAlbumInfo(ctx, canonicalArtist, albumName); err == nil {
 			applyAlbumMetadata(res, apiInfo)
 		}
 	}
 
 	return res, nil
+}
+
+func (s *InfoService) expandArtistVariants(artist string) (string, []string) {
+	clean := strings.TrimSpace(artist)
+	if clean == "" {
+		return "", nil
+	}
+	if s.alias != nil {
+		return s.alias.ExpandArtistNames(clean)
+	}
+	return clean, []string{clean}
 }
 
 func (s *InfoService) expandTrackVariants(artist, title string) (string, []string) {
@@ -136,15 +153,36 @@ func (s *InfoService) expandTrackVariants(artist, title string) (string, []strin
 	return clean, []string{clean}
 }
 
-func pickSingleArtist(entityLabel, entityName string, candidates []string) (string, error) {
-	if len(candidates) == 0 {
+func (s *InfoService) pickSingleCanonicalArtist(entityLabel, entityName string, rawCandidates []string) (string, error) {
+	if len(rawCandidates) == 0 {
 		return "", nil
 	}
-	if len(candidates) > 1 {
-		return "", fmt.Errorf("found %d different artists for %s %q (%s); please specify one using --artist",
-			len(candidates), entityLabel, entityName, strings.Join(candidates, ", "))
+
+	seen := make(map[string]struct{}, len(rawCandidates))
+	canonicalCandidates := make([]string, 0, len(rawCandidates))
+	for _, raw := range rawCandidates {
+		canon := strings.TrimSpace(raw)
+		if s.alias != nil {
+			canon = s.alias.ResolveArtistName(canon)
+		}
+		key := artistAliasKey(canon)
+		if key == "" {
+			continue
+		}
+		if _, exists := seen[key]; !exists {
+			seen[key] = struct{}{}
+			canonicalCandidates = append(canonicalCandidates, canon)
+		}
 	}
-	return candidates[0], nil
+
+	if len(canonicalCandidates) == 0 {
+		return "", nil
+	}
+	if len(canonicalCandidates) > 1 {
+		return "", fmt.Errorf("found %d different artists for %s %q (%s); please specify one using --artist",
+			len(canonicalCandidates), entityLabel, entityName, strings.Join(canonicalCandidates, ", "))
+	}
+	return canonicalCandidates[0], nil
 }
 
 func buildBaseInfoResult(entityType, name, artist string, stat *repository.EntityPlayStats) *model.EntityInfoResult {

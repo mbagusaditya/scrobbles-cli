@@ -9,7 +9,7 @@ import (
 	"github.com/mbagusaditya/scrobbles-cli/internal/repository"
 )
 
-// LibraryService mengelola penjelajahan master katalog unik (artists, albums, tracks).
+// LibraryService manages browsing unique catalog entities (artists, albums, tracks) with alias merging.
 type LibraryService struct {
 	repo  repository.LibraryRepository
 	alias *AliasService
@@ -22,47 +22,47 @@ func NewLibraryService(repo repository.LibraryRepository, alias *AliasService) *
 	}
 }
 
-// ListLibraryArtists mengambil daftar artis unik diurutkan A-Z beserta total scrobble-nya.
+// ListLibraryArtists returns unique artists sorted A-Z after merging artist alias variants.
 func (s *LibraryService) ListLibraryArtists(ctx context.Context, filter model.LibraryFilter) (*model.LibraryResult, error) {
 	page, limit, offset := normalizePagination(filter)
 
-	totalItems, err := s.repo.CountUniqueArtists(ctx)
+	rawItems, err := s.repo.FetchAllArtistCounts(ctx)
 	if err != nil {
 		return nil, err
 	}
+
+	merged := s.mergeAndSortArtists(rawItems)
+	totalItems := len(merged)
+
 	if totalItems == 0 || offset >= totalItems {
 		return buildLibraryPage([]model.LibraryItem{}, totalItems, page, limit), nil
 	}
 
-	items, err := s.repo.FetchPagedArtists(ctx, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-
-	return buildLibraryPage(items, totalItems, page, limit), nil
+	end := min(offset+limit, totalItems)
+	return buildLibraryPage(merged[offset:end], totalItems, page, limit), nil
 }
 
-// ListLibraryAlbums mengambil daftar album unik (mengabaikan nilai kosong) diurutkan A-Z.
+// ListLibraryAlbums returns unique albums sorted A-Z after merging artist alias variants.
 func (s *LibraryService) ListLibraryAlbums(ctx context.Context, filter model.LibraryFilter) (*model.LibraryResult, error) {
 	page, limit, offset := normalizePagination(filter)
 
-	totalItems, err := s.repo.CountUniqueAlbums(ctx)
+	rawItems, err := s.repo.FetchAllAlbumCounts(ctx)
 	if err != nil {
 		return nil, err
 	}
+
+	merged := s.mergeAndSortAlbums(rawItems)
+	totalItems := len(merged)
+
 	if totalItems == 0 || offset >= totalItems {
 		return buildLibraryPage([]model.LibraryItem{}, totalItems, page, limit), nil
 	}
 
-	items, err := s.repo.FetchPagedAlbums(ctx, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-
-	return buildLibraryPage(items, totalItems, page, limit), nil
+	end := min(offset+limit, totalItems)
+	return buildLibraryPage(merged[offset:end], totalItems, page, limit), nil
 }
 
-// ListLibraryTracks mengambil daftar trek unik (sudah digabung berdasarkan aturan alias) diurutkan A-Z.
+// ListLibraryTracks returns unique tracks sorted A-Z after merging artist and track title alias variants.
 func (s *LibraryService) ListLibraryTracks(ctx context.Context, filter model.LibraryFilter) (*model.LibraryResult, error) {
 	page, limit, offset := normalizePagination(filter)
 
@@ -79,27 +79,93 @@ func (s *LibraryService) ListLibraryTracks(ctx context.Context, filter model.Lib
 	}
 
 	end := min(offset+limit, totalItems)
-
 	return buildLibraryPage(merged[offset:end], totalItems, page, limit), nil
+}
+
+func (s *LibraryService) mergeAndSortArtists(rawItems []model.LibraryItem) []model.LibraryItem {
+	mergedMap := make(map[string]*model.LibraryItem, len(rawItems))
+
+	for _, raw := range rawItems {
+		canonicalArtist := s.resolveArtist(raw.Name)
+		key := artistAliasKey(canonicalArtist)
+
+		if existing, ok := mergedMap[key]; ok {
+			existing.TotalPlays += raw.TotalPlays
+			existing.Name = canonicalArtist
+		} else {
+			mergedMap[key] = &model.LibraryItem{
+				Name:       canonicalArtist,
+				TotalPlays: raw.TotalPlays,
+			}
+		}
+	}
+
+	allItems := make([]model.LibraryItem, 0, len(mergedMap))
+	for _, item := range mergedMap {
+		allItems = append(allItems, *item)
+	}
+
+	sort.Slice(allItems, func(i, j int) bool {
+		return strings.ToLower(allItems[i].Name) < strings.ToLower(allItems[j].Name)
+	})
+
+	return allItems
+}
+
+func (s *LibraryService) mergeAndSortAlbums(rawItems []model.LibraryItem) []model.LibraryItem {
+	mergedMap := make(map[string]*model.LibraryItem, len(rawItems))
+
+	for _, raw := range rawItems {
+		canonicalArtist := s.resolveArtist(raw.Detail)
+		albumName := strings.TrimSpace(raw.Name)
+		key := aliasKey(canonicalArtist, albumName)
+
+		if existing, ok := mergedMap[key]; ok {
+			existing.TotalPlays += raw.TotalPlays
+			existing.Name = albumName
+			existing.Detail = canonicalArtist
+		} else {
+			mergedMap[key] = &model.LibraryItem{
+				Name:       albumName,
+				Detail:     canonicalArtist,
+				TotalPlays: raw.TotalPlays,
+			}
+		}
+	}
+
+	allItems := make([]model.LibraryItem, 0, len(mergedMap))
+	for _, item := range mergedMap {
+		allItems = append(allItems, *item)
+	}
+
+	sort.Slice(allItems, func(i, j int) bool {
+		ai := strings.ToLower(allItems[i].Name)
+		aj := strings.ToLower(allItems[j].Name)
+		if ai != aj {
+			return ai < aj
+		}
+		return strings.ToLower(allItems[i].Detail) < strings.ToLower(allItems[j].Detail)
+	})
+
+	return allItems
 }
 
 func (s *LibraryService) mergeAndSortTracks(rawItems []model.LibraryItem) []model.LibraryItem {
 	mergedMap := make(map[string]*model.LibraryItem, len(rawItems))
 
 	for _, raw := range rawItems {
-		canonicalTitle := raw.Name
-		if s.alias != nil {
-			canonicalTitle = s.alias.ResolveTrackTitle(raw.Detail, raw.Name)
-		}
+		canonicalArtist := s.resolveArtist(raw.Detail)
+		canonicalTitle := s.resolveTrack(canonicalArtist, raw.Name)
 
-		key := aliasKey(raw.Detail, canonicalTitle)
+		key := aliasKey(canonicalArtist, canonicalTitle)
 		if existing, ok := mergedMap[key]; ok {
 			existing.TotalPlays += raw.TotalPlays
 			existing.Name = canonicalTitle
+			existing.Detail = canonicalArtist
 		} else {
 			mergedMap[key] = &model.LibraryItem{
 				Name:       canonicalTitle,
-				Detail:     raw.Detail,
+				Detail:     canonicalArtist,
 				TotalPlays: raw.TotalPlays,
 			}
 		}
@@ -120,6 +186,20 @@ func (s *LibraryService) mergeAndSortTracks(rawItems []model.LibraryItem) []mode
 	})
 
 	return allItems
+}
+
+func (s *LibraryService) resolveArtist(artist string) string {
+	if s.alias != nil {
+		return s.alias.ResolveArtistName(artist)
+	}
+	return strings.TrimSpace(artist)
+}
+
+func (s *LibraryService) resolveTrack(artist, title string) string {
+	if s.alias != nil {
+		return s.alias.ResolveTrackTitle(artist, title)
+	}
+	return strings.TrimSpace(title)
 }
 
 func normalizePagination(filter model.LibraryFilter) (page int, limit int, offset int) {

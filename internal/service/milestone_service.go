@@ -10,7 +10,7 @@ import (
 
 const DefaultMilestoneStep int64 = 1000
 
-// MilestoneService computes chronological scrobble milestones and resolves canonical track titles.
+// MilestoneService computes chronological scrobble milestones and resolves canonical artist and track names.
 type MilestoneService struct {
 	repo  repository.MilestoneRepository
 	alias *AliasService
@@ -58,6 +58,7 @@ func (s *MilestoneService) GetMilestones(ctx context.Context, step int64) (*mode
 			break
 		}
 		if s.alias != nil {
+			entry.Artist = s.alias.ResolveArtistName(entry.Artist)
 			entry.Title = s.alias.ResolveTrackTitle(entry.Artist, entry.Title)
 		}
 		report.Entries = append(report.Entries, *entry)
@@ -85,6 +86,7 @@ func (s *MilestoneService) GetMilestoneAt(ctx context.Context, position int64) (
 		return nil, total, err
 	}
 	if entry != nil && s.alias != nil {
+		entry.Artist = s.alias.ResolveArtistName(entry.Artist)
 		entry.Title = s.alias.ResolveTrackTitle(entry.Artist, entry.Title)
 	}
 

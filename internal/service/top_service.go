@@ -11,7 +11,7 @@ import (
 
 const defaultTopLimit = 10
 
-// TopService menghitung peringkat lagu, artis, dan album yang paling sering diputar.
+// TopService ranks the most-played tracks, artists, and albums with canonical alias merging.
 type TopService struct {
 	repo  repository.TopRepository
 	alias *AliasService
@@ -31,7 +31,7 @@ func normalizeTopLimit(limit int) int {
 	return limit
 }
 
-// GetTopTracks mengambil daftar lagu teratas dengan menggabungkan hitungan varian alias.
+// GetTopTracks retrieves top tracks after merging artist and track title alias variants.
 func (s *TopService) GetTopTracks(ctx context.Context, filter model.TopFilter) ([]model.TopItem, error) {
 	limit := normalizeTopLimit(filter.Limit)
 
@@ -43,30 +43,76 @@ func (s *TopService) GetTopTracks(ctx context.Context, filter model.TopFilter) (
 	return s.mergeAndRankTracks(rawItems, limit), nil
 }
 
-// GetTopArtists mengambil daftar artis yang paling sering didengarkan berdasarkan rentang waktu.
+// GetTopArtists retrieves top artists after merging artist alias variants.
 func (s *TopService) GetTopArtists(ctx context.Context, filter model.TopFilter) ([]model.TopItem, error) {
-	return s.repo.FetchTopArtists(ctx, filter.From, filter.To, normalizeTopLimit(filter.Limit))
+	limit := normalizeTopLimit(filter.Limit)
+
+	rawItems, err := s.repo.FetchArtistCounts(ctx, filter.From, filter.To)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.mergeAndRankArtists(rawItems, limit), nil
 }
 
-// GetTopAlbums mengambil daftar album yang paling sering didengarkan berdasarkan rentang waktu.
+// GetTopAlbums retrieves top albums within the given time range.
 func (s *TopService) GetTopAlbums(ctx context.Context, filter model.TopFilter) ([]model.TopItem, error) {
 	return s.repo.FetchTopAlbums(ctx, filter.From, filter.To, normalizeTopLimit(filter.Limit))
+}
+
+func (s *TopService) mergeAndRankArtists(rawItems []model.TopItem, limit int) []model.TopItem {
+	mergedMap := make(map[string]*model.TopItem, len(rawItems))
+
+	for _, raw := range rawItems {
+		canonicalArtist := s.resolveArtist(raw.Name)
+		key := artistAliasKey(canonicalArtist)
+
+		if existing, ok := mergedMap[key]; ok {
+			existing.Count += raw.Count
+			existing.Name = canonicalArtist
+		} else {
+			mergedMap[key] = &model.TopItem{
+				Name:  canonicalArtist,
+				Count: raw.Count,
+			}
+		}
+	}
+
+	results := make([]model.TopItem, 0, len(mergedMap))
+	for _, item := range mergedMap {
+		results = append(results, *item)
+	}
+
+	sort.Slice(results, func(i, j int) bool {
+		if results[i].Count != results[j].Count {
+			return results[i].Count > results[j].Count
+		}
+		return strings.ToLower(results[i].Name) < strings.ToLower(results[j].Name)
+	})
+
+	if len(results) > limit {
+		results = results[:limit]
+	}
+
+	return results
 }
 
 func (s *TopService) mergeAndRankTracks(rawItems []model.TopItem, limit int) []model.TopItem {
 	mergedMap := make(map[string]*model.TopItem, len(rawItems))
 
 	for _, raw := range rawItems {
-		canonicalTitle := s.alias.ResolveTrackTitle(raw.Detail, raw.Name)
-		key := aliasKey(raw.Detail, canonicalTitle)
+		canonicalArtist := s.resolveArtist(raw.Detail)
+		canonicalTitle := s.resolveTrack(canonicalArtist, raw.Name)
+		key := aliasKey(canonicalArtist, canonicalTitle)
 
 		if existing, ok := mergedMap[key]; ok {
 			existing.Count += raw.Count
 			existing.Name = canonicalTitle
+			existing.Detail = canonicalArtist
 		} else {
 			mergedMap[key] = &model.TopItem{
 				Name:   canonicalTitle,
-				Detail: raw.Detail,
+				Detail: canonicalArtist,
 				Count:  raw.Count,
 			}
 		}
@@ -89,4 +135,18 @@ func (s *TopService) mergeAndRankTracks(rawItems []model.TopItem, limit int) []m
 	}
 
 	return results
+}
+
+func (s *TopService) resolveArtist(artist string) string {
+	if s.alias != nil {
+		return s.alias.ResolveArtistName(artist)
+	}
+	return strings.TrimSpace(artist)
+}
+
+func (s *TopService) resolveTrack(artist, title string) string {
+	if s.alias != nil {
+		return s.alias.ResolveTrackTitle(artist, title)
+	}
+	return strings.TrimSpace(title)
 }

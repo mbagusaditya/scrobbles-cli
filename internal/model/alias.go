@@ -1,13 +1,20 @@
 package model
 
-// TrackAlias merepresentasikan satu aturan pemetaan judul lagu varian ke judul utama (kanonik).
-type TrackAlias struct {
-	Artist string `json:"artist"`
-	From   string `json:"from"` // Judul varian/lama (misal: "孤壊牢 - KOKORO")
-	To     string `json:"to"`   // Judul utama/target (misal: "孤壊牢")
+// ArtistAlias maps a variant/legacy artist name to its canonical artist name.
+type ArtistAlias struct {
+	From string `json:"from"` // Variant/legacy artist name (e.g., "トゲナシトゲアリ")
+	To   string `json:"to"`   // Canonical artist name (e.g., "TOGENASHI TOGEARI")
 }
 
-// AliasConfig adalah struktur root file aliases.json.
+// TrackAlias maps a variant/legacy track title to its canonical title under an artist.
+type TrackAlias struct {
+	Artist string `json:"artist"`
+	From   string `json:"from"` // Variant/legacy title (e.g., "孤壊牢 - KOKORO")
+	To     string `json:"to"`   // Canonical target title (e.g., "孤壊牢")
+}
+
+// AliasConfig is the root schema of aliases.json.
 type AliasConfig struct {
-	Tracks []TrackAlias `json:"tracks"`
+	Artists []ArtistAlias `json:"artists,omitempty"`
+	Tracks  []TrackAlias  `json:"tracks"`
 }

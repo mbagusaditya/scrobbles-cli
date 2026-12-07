@@ -9,7 +9,7 @@ import (
 	"github.com/mbagusaditya/scrobbles-cli/internal/repository"
 )
 
-const fallbackTrackDurationMs int64 = 210_000 // 3.5 menit jika durasi aktual tidak tersedia
+const fallbackTrackDurationMs int64 = 210_000 // 3.5 minutes when actual track duration is unavailable
 
 type StatsService struct {
 	statsRepo repository.StatsRepository
@@ -46,8 +46,9 @@ func (s *StatsService) GetStats(ctx context.Context, filter model.StatsFilter) (
 		lastPlayed = t
 		totalScrobbles++
 
-		canonicalTitle := s.alias.ResolveTrackTitle(row.RawArtist, row.RawTitle)
-		normArtist := normalizeKey(row.RawArtist)
+		canonicalArtist := s.resolveArtist(row.RawArtist)
+		canonicalTitle := s.resolveTrack(canonicalArtist, row.RawTitle)
+		normArtist := normalizeKey(canonicalArtist)
 		normAlbum := normalizeKey(row.RawAlbum)
 		normTitle := normalizeKey(canonicalTitle)
 		trackKey := normArtist + "\x00" + normTitle
@@ -133,13 +134,28 @@ func (s *StatsService) loadDurationMap(ctx context.Context) map[string]int64 {
 
 	for rawKey, durMs := range known {
 		if artist, title, ok := strings.Cut(rawKey, "\x00"); ok {
-			key := aliasKey(artist, s.alias.ResolveTrackTitle(artist, title))
+			canonicalArtist := s.resolveArtist(artist)
+			key := aliasKey(canonicalArtist, s.resolveTrack(canonicalArtist, title))
 			if durMs > result[key] {
 				result[key] = durMs
 			}
 		}
 	}
 	return result
+}
+
+func (s *StatsService) resolveArtist(artist string) string {
+	if s.alias != nil {
+		return s.alias.ResolveArtistName(artist)
+	}
+	return strings.TrimSpace(artist)
+}
+
+func (s *StatsService) resolveTrack(artist, title string) string {
+	if s.alias != nil {
+		return s.alias.ResolveTrackTitle(artist, title)
+	}
+	return strings.TrimSpace(title)
 }
 
 func findPeak[K comparable](counts map[K]int) (K, int) {

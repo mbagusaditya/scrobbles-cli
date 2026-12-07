@@ -29,7 +29,7 @@ type ListFilter struct {
 type ProgressFunc func(p model.PageProgress)
 
 // ScrobbleService orchestrates fetching scrobbles from an active ScrobbleProvider,
-// normalizing track titles via aliases, storing scrobble logs, and querying history.
+// normalizing artist names and track titles via aliases, storing scrobble logs, and querying history.
 type ScrobbleService struct {
 	repo      repository.ScrobbleRepository
 	trackRepo repository.TrackRepository
@@ -158,8 +158,13 @@ func (s *ScrobbleService) ListScrobbles(ctx context.Context, filter ListFilter) 
 		page = 1
 	}
 
+	artist := strings.TrimSpace(filter.Artist)
+	if artist != "" && s.alias != nil {
+		artist = s.alias.ResolveArtistName(artist)
+	}
+
 	repoFilter := model.ScrobbleListFilter{
-		Artist: strings.TrimSpace(filter.Artist),
+		Artist: artist,
 		Album:  strings.TrimSpace(filter.Album),
 		From:   filter.From,
 		To:     filter.To,
@@ -178,14 +183,16 @@ func (s *ScrobbleService) mapItemsToScrobbles(items []model.ScrobbleItem) []*mod
 			continue
 		}
 
-		canonicalTitle := item.Track
+		canonicalArtist := strings.TrimSpace(item.Artist)
+		canonicalTitle := strings.TrimSpace(item.Track)
 		if s.alias != nil {
-			canonicalTitle = s.alias.ResolveTrackTitle(item.Artist, item.Track)
+			canonicalArtist = s.alias.ResolveArtistName(canonicalArtist)
+			canonicalTitle = s.alias.ResolveTrackTitle(canonicalArtist, canonicalTitle)
 		}
 
 		scrobbles = append(scrobbles, model.NewScrobble(
 			canonicalTitle,
-			item.Artist,
+			canonicalArtist,
 			item.Album,
 			time.Unix(item.PlayedAt, 0),
 		))
@@ -204,14 +211,16 @@ func (s *ScrobbleService) captureItemDurations(ctx context.Context, items []mode
 		if item.NowPlaying || item.DurationMs <= 0 {
 			continue
 		}
-		canonicalTitle := item.Track
+		canonicalArtist := strings.TrimSpace(item.Artist)
+		canonicalTitle := strings.TrimSpace(item.Track)
 		if s.alias != nil {
-			canonicalTitle = s.alias.ResolveTrackTitle(item.Artist, item.Track)
+			canonicalArtist = s.alias.ResolveArtistName(canonicalArtist)
+			canonicalTitle = s.alias.ResolveTrackTitle(canonicalArtist, canonicalTitle)
 		}
-		key := aliasKey(item.Artist, canonicalTitle)
+		key := aliasKey(canonicalArtist, canonicalTitle)
 		if _, ok := seen[key]; !ok {
 			seen[key] = item.DurationMs
-			_ = s.trackRepo.FillMissingDuration(ctx, item.Artist, canonicalTitle, item.DurationMs)
+			_ = s.trackRepo.FillMissingDuration(ctx, canonicalArtist, canonicalTitle, item.DurationMs)
 		}
 	}
 }
