@@ -34,12 +34,13 @@ func NewScrobble(rawTitle, rawArtist, rawAlbum string, playedAt time.Time) *Scro
 
 // ScrobbleListFilter menampung parameter filter dan paginasi untuk daftar log scrobble.
 type ScrobbleListFilter struct {
-	Artist string
-	Album  string
-	From   time.Time
-	To     time.Time
-	Limit  int
-	Offset int
+	Artist  string
+	Album   string
+	From    time.Time
+	To      time.Time
+	Limit   int
+	Offset  int
+	Reverse bool
 }
 
 // SyncResult merangkum hasil keseluruhan proses sinkronisasi dari Last.fm.

@@ -121,13 +121,18 @@ func (r *sqlScrobbleRepository) List(ctx context.Context, filter model.ScrobbleL
 		whereClause = "WHERE " + strings.Join(conds, " AND ")
 	}
 
+	orderClause := "ORDER BY played_at DESC, id DESC"
+	if filter.Reverse {
+		orderClause = "ORDER BY played_at ASC, id ASC"
+	}
+
 	query := fmt.Sprintf(`
 		SELECT id, track_id, raw_title, raw_artist, raw_album, played_at, created_at
 		FROM scrobble_logs
 		%s
-		ORDER BY played_at DESC
+		%s
 		LIMIT ? OFFSET ?
-	`, whereClause)
+	`, whereClause, orderClause)
 
 	args = append(args, filter.Limit, filter.Offset)
 

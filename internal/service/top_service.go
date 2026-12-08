@@ -11,7 +11,7 @@ import (
 
 const defaultTopLimit = 10
 
-// TopService ranks the most-played tracks, artists, and albums with canonical alias merging.
+// TopService ranks the most-played (or least-played when reversed) tracks, artists, and albums with canonical alias merging.
 type TopService struct {
 	repo  repository.TopRepository
 	alias *AliasService
@@ -31,7 +31,7 @@ func normalizeTopLimit(limit int) int {
 	return limit
 }
 
-// GetTopTracks retrieves top tracks after merging artist and track title alias variants.
+// GetTopTracks retrieves top (or bottom when reversed) tracks after merging artist and track title alias variants.
 func (s *TopService) GetTopTracks(ctx context.Context, filter model.TopFilter) ([]model.TopItem, error) {
 	limit := normalizeTopLimit(filter.Limit)
 
@@ -40,10 +40,10 @@ func (s *TopService) GetTopTracks(ctx context.Context, filter model.TopFilter) (
 		return nil, err
 	}
 
-	return s.mergeAndRankTracks(rawItems, limit), nil
+	return s.mergeAndRankTracks(rawItems, limit, filter.Reverse), nil
 }
 
-// GetTopArtists retrieves top artists after merging artist alias variants.
+// GetTopArtists retrieves top (or bottom when reversed) artists after merging artist alias variants.
 func (s *TopService) GetTopArtists(ctx context.Context, filter model.TopFilter) ([]model.TopItem, error) {
 	limit := normalizeTopLimit(filter.Limit)
 
@@ -52,15 +52,15 @@ func (s *TopService) GetTopArtists(ctx context.Context, filter model.TopFilter) 
 		return nil, err
 	}
 
-	return s.mergeAndRankArtists(rawItems, limit), nil
+	return s.mergeAndRankArtists(rawItems, limit, filter.Reverse), nil
 }
 
-// GetTopAlbums retrieves top albums within the given time range.
+// GetTopAlbums retrieves top (or bottom when reversed) albums within the given time range.
 func (s *TopService) GetTopAlbums(ctx context.Context, filter model.TopFilter) ([]model.TopItem, error) {
-	return s.repo.FetchTopAlbums(ctx, filter.From, filter.To, normalizeTopLimit(filter.Limit))
+	return s.repo.FetchTopAlbums(ctx, filter.From, filter.To, normalizeTopLimit(filter.Limit), filter.Reverse)
 }
 
-func (s *TopService) mergeAndRankArtists(rawItems []model.TopItem, limit int) []model.TopItem {
+func (s *TopService) mergeAndRankArtists(rawItems []model.TopItem, limit int, reverse bool) []model.TopItem {
 	mergedMap := make(map[string]*model.TopItem, len(rawItems))
 
 	for _, raw := range rawItems {
@@ -85,6 +85,9 @@ func (s *TopService) mergeAndRankArtists(rawItems []model.TopItem, limit int) []
 
 	sort.Slice(results, func(i, j int) bool {
 		if results[i].Count != results[j].Count {
+			if reverse {
+				return results[i].Count < results[j].Count
+			}
 			return results[i].Count > results[j].Count
 		}
 		return strings.ToLower(results[i].Name) < strings.ToLower(results[j].Name)
@@ -97,7 +100,7 @@ func (s *TopService) mergeAndRankArtists(rawItems []model.TopItem, limit int) []
 	return results
 }
 
-func (s *TopService) mergeAndRankTracks(rawItems []model.TopItem, limit int) []model.TopItem {
+func (s *TopService) mergeAndRankTracks(rawItems []model.TopItem, limit int, reverse bool) []model.TopItem {
 	mergedMap := make(map[string]*model.TopItem, len(rawItems))
 
 	for _, raw := range rawItems {
@@ -125,6 +128,9 @@ func (s *TopService) mergeAndRankTracks(rawItems []model.TopItem, limit int) []m
 
 	sort.Slice(results, func(i, j int) bool {
 		if results[i].Count != results[j].Count {
+			if reverse {
+				return results[i].Count < results[j].Count
+			}
 			return results[i].Count > results[j].Count
 		}
 		return strings.ToLower(results[i].Name) < strings.ToLower(results[j].Name)

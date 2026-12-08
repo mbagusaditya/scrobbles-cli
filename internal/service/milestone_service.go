@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
 	"github.com/mbagusaditya/scrobbles-cli/internal/repository"
@@ -23,14 +25,25 @@ func NewMilestoneService(repo repository.MilestoneRepository, alias *AliasServic
 	}
 }
 
-// GetMilestones returns all chronological milestones from step up to total scrobbles in increments of step.
-// Step must be a positive multiple of 100.
-func (s *MilestoneService) GetMilestones(ctx context.Context, step int64) (*model.MilestoneReport, error) {
+func validateMilestoneStep(step int64) (int64, error) {
 	if step <= 0 {
 		step = DefaultMilestoneStep
 	}
 	if step%100 != 0 {
-		return nil, fmt.Errorf("invalid --step %d: step must be a positive multiple of 100 (e.g. 100, 500, 1000)", step)
+		return 0, fmt.Errorf("invalid --step %d: step must be a positive multiple of 100 (e.g. 100, 500, 1000)", step)
+	}
+	return step, nil
+}
+
+// GetMilestones returns chronological milestones matching the given step, ordering, and optional limit.
+// Step must be a positive multiple of 100.
+func (s *MilestoneService) GetMilestones(ctx context.Context, filter model.MilestoneFilter) (*model.MilestoneReport, error) {
+	step, err := validateMilestoneStep(filter.Step)
+	if err != nil {
+		return nil, err
+	}
+	if filter.Limit < 0 {
+		return nil, fmt.Errorf("invalid --limit %d: limit cannot be negative", filter.Limit)
 	}
 
 	total, err := s.repo.CountTotalScrobbles(ctx)
@@ -38,18 +51,34 @@ func (s *MilestoneService) GetMilestones(ctx context.Context, step int64) (*mode
 		return nil, err
 	}
 
+	totalMatched := int(total / step)
 	report := &model.MilestoneReport{
 		TotalScrobbles: total,
+		TotalMatched:   totalMatched,
 		Step:           step,
 	}
-	if total < step {
+	if totalMatched == 0 {
 		return report, nil
 	}
 
-	capacity := int(total / step)
-	report.Entries = make([]model.MilestoneEntry, 0, capacity)
+	positions := make([]int64, 0, totalMatched)
+	if filter.Reverse {
+		highestPos := int64(totalMatched) * step
+		for pos := highestPos; pos >= step; pos -= step {
+			positions = append(positions, pos)
+		}
+	} else {
+		for pos := step; pos <= total; pos += step {
+			positions = append(positions, pos)
+		}
+	}
 
-	for pos := step; pos <= total; pos += step {
+	if filter.Limit > 0 && filter.Limit < len(positions) {
+		positions = positions[:filter.Limit]
+	}
+
+	report.Entries = make([]model.MilestoneEntry, 0, len(positions))
+	for _, pos := range positions {
 		entry, err := s.repo.GetScrobbleAtPosition(ctx, pos)
 		if err != nil {
 			return nil, err
@@ -91,4 +120,148 @@ func (s *MilestoneService) GetMilestoneAt(ctx context.Context, position int64) (
 	}
 
 	return entry, total, nil
+}
+
+// GetTopMilestoneTracks ranks tracks by how frequently they landed on a milestone position.
+func (s *MilestoneService) GetTopMilestoneTracks(ctx context.Context, filter model.MilestoneTopFilter) (*model.MilestoneTopReport, error) {
+	step, err := validateMilestoneStep(filter.Step)
+	if err != nil {
+		return nil, err
+	}
+	if filter.Limit < 0 {
+		return nil, fmt.Errorf("invalid --limit %d: limit cannot be negative", filter.Limit)
+	}
+
+	total, err := s.repo.CountTotalScrobbles(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	report := &model.MilestoneTopReport{
+		TotalScrobbles: total,
+		Step:           step,
+	}
+	if total < step {
+		return report, nil
+	}
+
+	rawEntries, err := s.repo.GetMilestoneEntriesByStep(ctx, step)
+	if err != nil {
+		return nil, err
+	}
+	report.TotalMilestones = len(rawEntries)
+
+	grouped := make(map[string]*model.MilestoneTopEntry, len(rawEntries))
+	for _, entry := range rawEntries {
+		canonicalArtist := strings.TrimSpace(entry.Artist)
+		canonicalTitle := strings.TrimSpace(entry.Title)
+		if s.alias != nil {
+			canonicalArtist = s.alias.ResolveArtistName(canonicalArtist)
+			canonicalTitle = s.alias.ResolveTrackTitle(canonicalArtist, canonicalTitle)
+		}
+
+		key := aliasKey(canonicalArtist, canonicalTitle)
+		if existing, ok := grouped[key]; ok {
+			existing.Count++
+			existing.Name = canonicalTitle
+			existing.Detail = canonicalArtist
+			existing.Milestones = append(existing.Milestones, entry.Number)
+		} else {
+			grouped[key] = &model.MilestoneTopEntry{
+				Name:       canonicalTitle,
+				Detail:     canonicalArtist,
+				Count:      1,
+				Milestones: []int64{entry.Number},
+			}
+		}
+	}
+
+	report.Entries = rankMilestoneTopEntries(grouped, filter.Limit, filter.Reverse)
+	return report, nil
+}
+
+// GetTopMilestoneArtists ranks artists by how frequently they landed on a milestone position.
+func (s *MilestoneService) GetTopMilestoneArtists(ctx context.Context, filter model.MilestoneTopFilter) (*model.MilestoneTopReport, error) {
+	step, err := validateMilestoneStep(filter.Step)
+	if err != nil {
+		return nil, err
+	}
+	if filter.Limit < 0 {
+		return nil, fmt.Errorf("invalid --limit %d: limit cannot be negative", filter.Limit)
+	}
+
+	total, err := s.repo.CountTotalScrobbles(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	report := &model.MilestoneTopReport{
+		TotalScrobbles: total,
+		Step:           step,
+	}
+	if total < step {
+		return report, nil
+	}
+
+	rawEntries, err := s.repo.GetMilestoneEntriesByStep(ctx, step)
+	if err != nil {
+		return nil, err
+	}
+	report.TotalMilestones = len(rawEntries)
+
+	grouped := make(map[string]*model.MilestoneTopEntry, len(rawEntries))
+	for _, entry := range rawEntries {
+		canonicalArtist := strings.TrimSpace(entry.Artist)
+		if s.alias != nil {
+			canonicalArtist = s.alias.ResolveArtistName(canonicalArtist)
+		}
+
+		key := artistAliasKey(canonicalArtist)
+		if existing, ok := grouped[key]; ok {
+			existing.Count++
+			existing.Name = canonicalArtist
+			existing.Milestones = append(existing.Milestones, entry.Number)
+		} else {
+			grouped[key] = &model.MilestoneTopEntry{
+				Name:       canonicalArtist,
+				Count:      1,
+				Milestones: []int64{entry.Number},
+			}
+		}
+	}
+
+	report.Entries = rankMilestoneTopEntries(grouped, filter.Limit, filter.Reverse)
+	return report, nil
+}
+
+func rankMilestoneTopEntries(grouped map[string]*model.MilestoneTopEntry, limit int, reverse bool) []model.MilestoneTopEntry {
+	results := make([]model.MilestoneTopEntry, 0, len(grouped))
+	for _, item := range grouped {
+		results = append(results, *item)
+	}
+
+	sort.Slice(results, func(i, j int) bool {
+		if results[i].Count != results[j].Count {
+			if reverse {
+				return results[i].Count < results[j].Count
+			}
+			return results[i].Count > results[j].Count
+		}
+		// Tie-breaker: most recently reached milestone first
+		lastI := results[i].Milestones[len(results[i].Milestones)-1]
+		lastJ := results[j].Milestones[len(results[j].Milestones)-1]
+		if lastI != lastJ {
+			if reverse {
+				return lastI < lastJ
+			}
+			return lastI > lastJ
+		}
+		return strings.ToLower(results[i].Name) < strings.ToLower(results[j].Name)
+	})
+
+	if limit > 0 && limit < len(results) {
+		results = results[:limit]
+	}
+
+	return results
 }

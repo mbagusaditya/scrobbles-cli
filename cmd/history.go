@@ -24,13 +24,14 @@ var (
 	historyLastYear  bool
 	historyLimit     int
 	historyPage      int
+	historyReverse   bool
 )
 
 var historyCmd = &cobra.Command{
 	Use:     "history",
 	Aliases: []string{"log", "logs"},
 	Short:   "Display chronological scrobble history from the database",
-	Long: `Display chronological scrobble playback logs in reverse order (newest first).
+	Long: `Display chronological scrobble playback logs (newest first by default, or oldest first with --reverse).
 Supports filtering by artist name, album name, --date builder (e.g., --date 2026-05 or --date 2026-05-01+5d),
 relative presets (--day, --week, --month, --year, --yesterday, --last-week, --last-month, --last-year),
 custom date ranges (--from / --to), and pagination (-n / -p).`,
@@ -56,6 +57,7 @@ func init() {
 	historyCmd.Flags().BoolVar(&historyLastYear, "last-year", false, "Previous calendar year playback logs")
 	historyCmd.Flags().IntVarP(&historyLimit, "limit", "n", 50, "Number of entries per page (default 50, max 200)")
 	historyCmd.Flags().IntVarP(&historyPage, "page", "p", 1, "Pagination page number (default 1)")
+	historyCmd.Flags().BoolVarP(&historyReverse, "reverse", "r", false, "Display oldest playback logs first (ascending order)")
 }
 
 func runHistory(cmd *cobra.Command, args []string) error {
@@ -86,12 +88,13 @@ func runHistory(cmd *cobra.Command, args []string) error {
 	}
 
 	scrobbles, err := scrobbleSvc.ListScrobbles(ctx, service.ListFilter{
-		Artist: historyArtist,
-		Album:  historyAlbum,
-		From:   fromTime,
-		To:     toTime,
-		Limit:  limit,
-		Page:   page,
+		Artist:  historyArtist,
+		Album:   historyAlbum,
+		From:    fromTime,
+		To:      toTime,
+		Limit:   limit,
+		Page:    page,
+		Reverse: historyReverse,
 	})
 	if err != nil {
 		return humanizeError(err)
@@ -102,7 +105,12 @@ func runHistory(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	fmt.Println("=== Scrobble History ===")
+	if historyReverse {
+		fmt.Println("=== Scrobble History (Oldest First) ===")
+	} else {
+		fmt.Println("=== Scrobble History ===")
+	}
+
 	for _, sc := range scrobbles {
 		playedAtStr := sc.PlayedAt.Format("2006-01-02 15:04:05")
 

@@ -4,13 +4,20 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/mbagusaditya/scrobbles-cli/internal/model"
 	"github.com/mbagusaditya/scrobbles-cli/internal/service"
 	"github.com/spf13/cobra"
 )
 
 var (
-	milestoneStep int64
-	milestoneAt   int64
+	milestoneStep    int64
+	milestoneAt      int64
+	milestoneLimit   int
+	milestoneReverse bool
+
+	milestoneTopStep    int64
+	milestoneTopLimit   int
+	milestoneTopReverse bool
 )
 
 var milestoneCmd = &cobra.Command{
@@ -18,14 +25,22 @@ var milestoneCmd = &cobra.Command{
 	Short: "Show which tracks were played at chronological scrobble milestones",
 	Long: `Inspect chronological scrobble milestones across your listening history.
 By default, lists every milestone in increments of --step (must be a multiple of 100),
-or looks up a single exact scrobble position with --at.`,
+looks up a single exact scrobble position with --at, or ranks frequent milestone tracks/artists via 'milestone top'.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if milestoneAt > 0 && cmd.Flags().Changed("step") {
-			return fmt.Errorf("--step and --at cannot be used together")
+		if milestoneAt > 0 {
+			if cmd.Flags().Changed("step") {
+				return fmt.Errorf("--step and --at cannot be used together")
+			}
+			if cmd.Flags().Changed("limit") || cmd.Flags().Changed("reverse") {
+				return fmt.Errorf("--limit and --reverse cannot be used with --at")
+			}
 		}
 		if milestoneAt == 0 && (milestoneStep <= 0 || milestoneStep%100 != 0) {
 			return fmt.Errorf("--step must be a positive multiple of 100 (e.g., 100, 500, 1000)")
+		}
+		if milestoneLimit < 0 {
+			return fmt.Errorf("--limit cannot be negative")
 		}
 
 		svc, err := app.MilestoneService()
@@ -57,13 +72,21 @@ or looks up a single exact scrobble position with --at.`,
 			return nil
 		}
 
-		report, err := svc.GetMilestones(ctx, milestoneStep)
+		report, err := svc.GetMilestones(ctx, model.MilestoneFilter{
+			Step:    milestoneStep,
+			Limit:   milestoneLimit,
+			Reverse: milestoneReverse,
+		})
 		if err != nil {
 			return err
 		}
 
-		fmt.Printf("=== Scrobble Milestones (Step: %s | Total: %s) ===\n\n",
+		headerMeta := fmt.Sprintf("Step: %s | Total: %s",
 			formatNumber(int(report.Step)), formatNumber(int(report.TotalScrobbles)))
+		if len(report.Entries) < report.TotalMatched {
+			headerMeta += fmt.Sprintf(" | Showing %d of %d", len(report.Entries), report.TotalMatched)
+		}
+		fmt.Printf("=== Scrobble Milestones (%s) ===\n\n", headerMeta)
 
 		if len(report.Entries) == 0 {
 			fmt.Printf("No milestones reached yet (minimum required: %s scrobbles).\n",
@@ -113,8 +136,155 @@ or looks up a single exact scrobble position with --at.`,
 	},
 }
 
+var milestoneTopCmd = &cobra.Command{
+	Use:   "top [track|artist]",
+	Short: "Rank tracks or artists that appeared most often at milestone positions",
+	Long: `Rank tracks or artists by how many times they were played at chronological milestone positions
+for a given --step interval (e.g., --step 100 or --step 1000).
+Defaults to ranking tracks when invoked without a subcommand.`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runMilestoneTop(cmd, "Track")
+	},
+}
+
+var milestoneTopTrackCmd = &cobra.Command{
+	Use:   "track",
+	Short: "Rank tracks by milestone appearances",
+	Args:  cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runMilestoneTop(cmd, "Track")
+	},
+}
+
+var milestoneTopArtistCmd = &cobra.Command{
+	Use:   "artist",
+	Short: "Rank artists by milestone appearances",
+	Args:  cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runMilestoneTop(cmd, "Artist")
+	},
+}
+
+func runMilestoneTop(cmd *cobra.Command, targetType string) error {
+	if milestoneTopStep <= 0 || milestoneTopStep%100 != 0 {
+		return fmt.Errorf("--step must be a positive multiple of 100 (e.g., 100, 500, 1000)")
+	}
+	if milestoneTopLimit < 0 {
+		return fmt.Errorf("--limit cannot be negative")
+	}
+
+	svc, err := app.MilestoneService()
+	if err != nil {
+		return err
+	}
+
+	filter := model.MilestoneTopFilter{
+		Step:    milestoneTopStep,
+		Limit:   milestoneTopLimit,
+		Reverse: milestoneTopReverse,
+	}
+
+	ctx := cmd.Context()
+	var report *model.MilestoneTopReport
+	switch targetType {
+	case "Artist":
+		report, err = svc.GetTopMilestoneArtists(ctx, filter)
+	default:
+		report, err = svc.GetTopMilestoneTracks(ctx, filter)
+	}
+	if err != nil {
+		return err
+	}
+
+	prefix := "Top"
+	if milestoneTopReverse {
+		prefix = "Bottom"
+	}
+
+	fmt.Printf("=== %s Milestone %ss (Step: %s | Milestones Evaluated: %s) ===\n\n",
+		prefix,
+		targetType,
+		formatNumber(int(report.Step)),
+		formatNumber(report.TotalMilestones),
+	)
+
+	if len(report.Entries) == 0 {
+		fmt.Printf("No milestones reached yet (minimum required: %s scrobbles).\n",
+			formatNumber(int(report.Step)))
+		return nil
+	}
+
+	names := make([]string, len(report.Entries))
+	for i, item := range report.Entries {
+		names[i] = item.Name
+	}
+	colWidth := calcColumnWidth(names, 25, 42)
+
+	for i, item := range report.Entries {
+		paddedName := padRight(item.Name, colWidth)
+		pct := (float64(item.Count) / float64(report.TotalMilestones)) * 100
+		milestoneList := formatMilestoneNumbers(item.Milestones, 5)
+
+		if item.Detail != "" {
+			fmt.Printf(" %2d.  %s  by %s  %3d× (%4.1f%%)  [%s]\n",
+				i+1,
+				paddedName,
+				padRight(item.Detail, 20),
+				item.Count,
+				pct,
+				milestoneList,
+			)
+		} else {
+			fmt.Printf(" %2d.  %s  %3d× (%4.1f%%)  [%s]\n",
+				i+1,
+				paddedName,
+				item.Count,
+				pct,
+				milestoneList,
+			)
+		}
+	}
+
+	return nil
+}
+
+func formatMilestoneNumbers(nums []int64, maxShow int) string {
+	if len(nums) == 0 {
+		return ""
+	}
+	shown := nums
+	truncated := 0
+	if maxShow > 0 && len(nums) > maxShow {
+		shown = nums[:maxShow]
+		truncated = len(nums) - maxShow
+	}
+
+	parts := make([]string, len(shown))
+	for i, n := range shown {
+		parts[i] = "#" + formatNumber(int(n))
+	}
+
+	res := strings.Join(parts, ", ")
+	if truncated > 0 {
+		res += fmt.Sprintf(", +%d more", truncated)
+	}
+	return res
+}
+
 func init() {
 	milestoneCmd.Flags().Int64Var(&milestoneStep, "step", service.DefaultMilestoneStep, "Milestone interval (must be a positive multiple of 100)")
 	milestoneCmd.Flags().Int64Var(&milestoneAt, "at", 0, "Inspect the exact N-th chronological scrobble (1-based)")
+	milestoneCmd.Flags().IntVarP(&milestoneLimit, "limit", "n", 0, "Maximum number of milestones to display (0 = all)")
+	milestoneCmd.Flags().BoolVarP(&milestoneReverse, "reverse", "r", false, "Display milestones in descending order (latest first)")
+
+	milestoneTopCmd.PersistentFlags().Int64Var(&milestoneTopStep, "step", service.DefaultMilestoneStep, "Milestone interval to evaluate (must be a positive multiple of 100)")
+	milestoneTopCmd.PersistentFlags().IntVarP(&milestoneTopLimit, "limit", "n", 10, "Number of ranked rows to display (0 = all)")
+	milestoneTopCmd.PersistentFlags().BoolVarP(&milestoneTopReverse, "reverse", "r", false, "Sort in ascending order (fewest milestone appearances first)")
+
+	milestoneCmd.AddCommand(milestoneTopCmd)
+	milestoneTopCmd.AddCommand(milestoneTopTrackCmd)
+	milestoneTopCmd.AddCommand(milestoneTopArtistCmd)
+
 	rootCmd.AddCommand(milestoneCmd)
 }

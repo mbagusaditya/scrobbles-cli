@@ -18,7 +18,7 @@ type TopRepository interface {
 	// FetchArtistCounts retrieves unpaginated play counts per raw_artist so artist alias variants
 	// can be merged in the service layer.
 	FetchArtistCounts(ctx context.Context, from, to time.Time) ([]model.TopItem, error)
-	FetchTopAlbums(ctx context.Context, from, to time.Time, limit int) ([]model.TopItem, error)
+	FetchTopAlbums(ctx context.Context, from, to time.Time, limit int, reverse bool) ([]model.TopItem, error)
 }
 
 var _ TopRepository = (*sqlTopRepository)(nil)
@@ -71,17 +71,22 @@ func (r *sqlTopRepository) FetchArtistCounts(ctx context.Context, from, to time.
 	return r.queryTopPairs(ctx, query, args...)
 }
 
-func (r *sqlTopRepository) FetchTopAlbums(ctx context.Context, from, to time.Time, limit int) ([]model.TopItem, error) {
+func (r *sqlTopRepository) FetchTopAlbums(ctx context.Context, from, to time.Time, limit int, reverse bool) ([]model.TopItem, error) {
 	whereClause, args := buildTopWhere([]string{"raw_album IS NOT NULL", "TRIM(raw_album) != ''"}, from, to)
+
+	orderDir := "DESC"
+	if reverse {
+		orderDir = "ASC"
+	}
 
 	query := fmt.Sprintf(`
 		SELECT MIN(TRIM(raw_album)), COUNT(*) AS play_count
 		FROM scrobble_logs
 		%s
 		GROUP BY LOWER(TRIM(raw_album))
-		ORDER BY play_count DESC, MIN(TRIM(raw_album)) COLLATE NOCASE ASC
+		ORDER BY play_count %s, MIN(TRIM(raw_album)) COLLATE NOCASE ASC
 		LIMIT ?
-	`, whereClause)
+	`, whereClause, orderDir)
 
 	args = append(args, limit)
 	return r.queryTopPairs(ctx, query, args...)

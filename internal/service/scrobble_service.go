@@ -18,12 +18,13 @@ const (
 )
 
 type ListFilter struct {
-	Artist string
-	Album  string
-	From   time.Time
-	To     time.Time
-	Limit  int
-	Page   int
+	Artist  string
+	Album   string
+	From    time.Time
+	To      time.Time
+	Limit   int
+	Page    int
+	Reverse bool
 }
 
 type ProgressFunc func(p model.PageProgress)
@@ -164,12 +165,13 @@ func (s *ScrobbleService) ListScrobbles(ctx context.Context, filter ListFilter) 
 	}
 
 	repoFilter := model.ScrobbleListFilter{
-		Artist: artist,
-		Album:  strings.TrimSpace(filter.Album),
-		From:   filter.From,
-		To:     filter.To,
-		Limit:  limit,
-		Offset: (page - 1) * limit,
+		Artist:  artist,
+		Album:   strings.TrimSpace(filter.Album),
+		From:    filter.From,
+		To:      filter.To,
+		Limit:   limit,
+		Offset:  (page - 1) * limit,
+		Reverse: filter.Reverse,
 	}
 
 	return s.repo.List(ctx, repoFilter)

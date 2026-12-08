@@ -14,6 +14,7 @@ import (
 type MilestoneRepository interface {
 	CountTotalScrobbles(ctx context.Context) (int64, error)
 	GetScrobbleAtPosition(ctx context.Context, position int64) (*model.MilestoneEntry, error)
+	GetMilestoneEntriesByStep(ctx context.Context, step int64) ([]model.MilestoneEntry, error)
 }
 
 var _ MilestoneRepository = (*sqlMilestoneRepository)(nil)
@@ -71,6 +72,60 @@ func (r *sqlMilestoneRepository) GetScrobbleAtPosition(ctx context.Context, posi
 	entry.Number = position
 	entry.PlayedAt = playedAt
 	return &entry, nil
+}
+
+// GetMilestoneEntriesByStep retrieves all chronological entries whose 1-based position is divisible by step
+// in a single pass using a SQLite window function.
+func (r *sqlMilestoneRepository) GetMilestoneEntriesByStep(ctx context.Context, step int64) ([]model.MilestoneEntry, error) {
+	if step < 1 {
+		return nil, fmt.Errorf("milestone step must be >= 1")
+	}
+
+	const query = `
+		WITH numbered AS (
+			SELECT
+				ROW_NUMBER() OVER (ORDER BY played_at ASC, id ASC) AS rn,
+				raw_title,
+				raw_artist,
+				COALESCE(raw_album, '') AS raw_album,
+				played_at
+			FROM scrobble_logs
+		)
+		SELECT rn, raw_title, raw_artist, raw_album, played_at
+		FROM numbered
+		WHERE rn % ? = 0
+		ORDER BY rn ASC
+	`
+
+	rows, err := r.db.QueryContext(ctx, query, step)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query milestone entries for step %d: %w", step, err)
+	}
+	defer rows.Close()
+
+	var entries []model.MilestoneEntry
+	for rows.Next() {
+		var entry model.MilestoneEntry
+		var playedAtRaw any
+		if err := rows.Scan(
+			&entry.Number,
+			&entry.Title,
+			&entry.Artist,
+			&entry.Album,
+			&playedAtRaw,
+		); err != nil {
+			return nil, fmt.Errorf("failed to scan milestone entry: %w", err)
+		}
+
+		playedAt, err := parseMilestoneTimestamp(playedAtRaw)
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse played_at at milestone %d: %w", entry.Number, err)
+		}
+		entry.PlayedAt = playedAt
+		entries = append(entries, entry)
+	}
+
+	return entries, rows.Err()
 }
 
 func parseMilestoneTimestamp(raw any) (time.Time, error) {

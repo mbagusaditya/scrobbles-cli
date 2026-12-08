@@ -21,6 +21,7 @@ var (
 	topLastMonth bool
 	topLastYear  bool
 	topLimit     int
+	topReverse   bool
 )
 
 var topCmd = &cobra.Command{
@@ -82,6 +83,7 @@ func init() {
 	topCmd.PersistentFlags().BoolVar(&topLastMonth, "last-month", false, "Previous calendar month rankings")
 	topCmd.PersistentFlags().BoolVar(&topLastYear, "last-year", false, "Previous calendar year rankings")
 	topCmd.PersistentFlags().IntVarP(&topLimit, "limit", "n", 10, "Number of rows to display (default 10, max 100)")
+	topCmd.PersistentFlags().BoolVarP(&topReverse, "reverse", "r", false, "Sort in ascending order (least-played first)")
 }
 
 func runTop(cmd *cobra.Command, targetType string) error {
@@ -111,9 +113,10 @@ func runTop(cmd *cobra.Command, targetType string) error {
 	}
 
 	filter := model.TopFilter{
-		From:  fromTime,
-		To:    toTime,
-		Limit: limit,
+		From:    fromTime,
+		To:      toTime,
+		Limit:   limit,
+		Reverse: topReverse,
 	}
 
 	var items []model.TopItem
@@ -130,7 +133,11 @@ func runTop(cmd *cobra.Command, targetType string) error {
 		return humanizeError(err)
 	}
 
-	fmt.Printf("=== Top %d %ss (%s) ===\n\n", limit, targetType, periodLabel)
+	heading := fmt.Sprintf("Top %d %ss", limit, targetType)
+	if topReverse {
+		heading = fmt.Sprintf("Bottom %d %ss", limit, targetType)
+	}
+	fmt.Printf("=== %s (%s) ===\n\n", heading, periodLabel)
 	if len(items) == 0 {
 		fmt.Println("No scrobble records found for this period.")
 		return nil
