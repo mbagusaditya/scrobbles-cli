@@ -35,19 +35,54 @@ func validateMilestoneStep(step int64) (int64, error) {
 	return step, nil
 }
 
-// GetMilestones returns chronological milestones matching the given step, ordering, and optional limit.
+func validateMilestoneBounds(minPos, maxPos int64) error {
+	if minPos < 0 {
+		return fmt.Errorf("invalid --min %d: minimum milestone cannot be negative", minPos)
+	}
+	if maxPos < 0 {
+		return fmt.Errorf("invalid --max %d: maximum milestone cannot be negative", maxPos)
+	}
+	if minPos > 0 && maxPos > 0 && minPos > maxPos {
+		return fmt.Errorf("invalid range: --min (%d) cannot be greater than --max (%d)", minPos, maxPos)
+	}
+	return nil
+}
+
+func filterMilestoneEntriesByRange(entries []model.MilestoneEntry, minPos, maxPos int64) []model.MilestoneEntry {
+	if minPos <= 0 && maxPos <= 0 {
+		return entries
+	}
+	filtered := make([]model.MilestoneEntry, 0, len(entries))
+	for _, e := range entries {
+		if minPos > 0 && e.Number < minPos {
+			continue
+		}
+		if maxPos > 0 && e.Number > maxPos {
+			break // entries are sorted ascending by Number
+		}
+		filtered = append(filtered, e)
+	}
+	return filtered
+}
+
+// GetMilestones returns chronological milestones matching the given step, position range, ordering, and optional limit.
 // Step must be a positive multiple of 100.
 func (s *MilestoneService) GetMilestones(ctx context.Context, filter model.MilestoneFilter) (*model.MilestoneReport, error) {
 	step, err := validateMilestoneStep(filter.Step)
 	if err != nil {
 		return nil, err
 	}
+	if err := validateMilestoneBounds(filter.Min, filter.Max); err != nil {
+		return nil, err
+	}
 	if filter.Limit < 0 {
 		return nil, fmt.Errorf("invalid --limit %d: limit cannot be negative", filter.Limit)
 	}
 
-	// Fast path for single-item lookup (e.g., --limit 1)
-	if filter.Limit == 1 {
+	hasRangeFilter := filter.Min > 0 || filter.Max > 0
+
+	// Fast path for single-item lookup (e.g., --limit 1) when no --min/--max bounds are applied
+	if filter.Limit == 1 && !hasRangeFilter {
 		total, err := s.repo.CountTotalScrobbles(ctx)
 		if err != nil {
 			return nil, err
@@ -86,6 +121,8 @@ func (s *MilestoneService) GetMilestones(ctx context.Context, filter model.Miles
 	if err != nil {
 		return nil, err
 	}
+
+	entries = filterMilestoneEntriesByRange(entries, filter.Min, filter.Max)
 
 	report := &model.MilestoneReport{
 		TotalScrobbles: total,
@@ -149,6 +186,9 @@ func (s *MilestoneService) GetTopMilestoneTracks(ctx context.Context, filter mod
 	if err != nil {
 		return nil, err
 	}
+	if err := validateMilestoneBounds(filter.Min, filter.Max); err != nil {
+		return nil, err
+	}
 	if filter.Limit < 0 {
 		return nil, fmt.Errorf("invalid --limit %d: limit cannot be negative", filter.Limit)
 	}
@@ -157,6 +197,8 @@ func (s *MilestoneService) GetTopMilestoneTracks(ctx context.Context, filter mod
 	if err != nil {
 		return nil, err
 	}
+
+	rawEntries = filterMilestoneEntriesByRange(rawEntries, filter.Min, filter.Max)
 
 	report := &model.MilestoneTopReport{
 		TotalScrobbles:  total,
@@ -202,6 +244,9 @@ func (s *MilestoneService) GetTopMilestoneArtists(ctx context.Context, filter mo
 	if err != nil {
 		return nil, err
 	}
+	if err := validateMilestoneBounds(filter.Min, filter.Max); err != nil {
+		return nil, err
+	}
 	if filter.Limit < 0 {
 		return nil, fmt.Errorf("invalid --limit %d: limit cannot be negative", filter.Limit)
 	}
@@ -210,6 +255,8 @@ func (s *MilestoneService) GetTopMilestoneArtists(ctx context.Context, filter mo
 	if err != nil {
 		return nil, err
 	}
+
+	rawEntries = filterMilestoneEntriesByRange(rawEntries, filter.Min, filter.Max)
 
 	report := &model.MilestoneTopReport{
 		TotalScrobbles:  total,

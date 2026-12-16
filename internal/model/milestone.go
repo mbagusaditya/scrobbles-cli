@@ -5,6 +5,8 @@ import "time"
 // MilestoneFilter defines query parameters for listing chronological scrobble milestones.
 type MilestoneFilter struct {
 	Step    int64
+	Min     int64
+	Max     int64
 	Limit   int
 	Reverse bool
 }
@@ -12,6 +14,8 @@ type MilestoneFilter struct {
 // MilestoneTopFilter defines query parameters for ranking tracks or artists across scrobble milestones.
 type MilestoneTopFilter struct {
 	Step    int64
+	Min     int64
+	Max     int64
 	Limit   int
 	Reverse bool
 }
