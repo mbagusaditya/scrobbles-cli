@@ -2,10 +2,29 @@ package model
 
 import "time"
 
-// StatsFilter menampung parameter filter rentang waktu untuk agregasi statistik.
+// StatsGranularity menentukan satuan pengelompokan grafik breakdown pada statistik.
+type StatsGranularity string
+
+const (
+	StatsGranularityAuto  StatsGranularity = ""
+	StatsGranularityHour  StatsGranularity = "hour"
+	StatsGranularityDay   StatsGranularity = "day"
+	StatsGranularityWeek  StatsGranularity = "week"
+	StatsGranularityMonth StatsGranularity = "month"
+	StatsGranularityYear  StatsGranularity = "year"
+)
+
+// StatsFilter menampung parameter filter rentang waktu dan granularitas breakdown untuk agregasi statistik.
 type StatsFilter struct {
 	From time.Time
 	To   time.Time
+	By   StatsGranularity
+}
+
+// StatsBreakdownBucket merepresentasikan satu batang (jam, hari, minggu, bulan, atau tahun) pada grafik distribusi.
+type StatsBreakdownBucket struct {
+	Label string
+	Count int
 }
 
 // StatsResult menampung hasil lengkap ringkasan statistik mendengarkan.
@@ -31,4 +50,8 @@ type StatsResult struct {
 	PeakDayHits   int
 	PeakHour      int
 	RepeatRatio   float64
+
+	// Breakdown Distribusi Waktu
+	BreakdownTitle string
+	Breakdown      []StatsBreakdownBucket
 }

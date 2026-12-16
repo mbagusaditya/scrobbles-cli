@@ -2,10 +2,12 @@ package cmd
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/service"
 )
 
 var (
@@ -20,15 +22,17 @@ var (
 	statsLastWeek  bool
 	statsLastMonth bool
 	statsLastYear  bool
+	statsBy        string
 )
 
 var statsCmd = &cobra.Command{
 	Use:   "stats",
 	Short: "Display aggregated scrobble listening statistics",
 	Long: `Display a summary of total scrobbles, unique library counts, listening time (actual/estimated),
-and listening habits (daily average, peak day, peak hour, and repeat ratio).
+listening habits (daily average, peak day, peak hour, and repeat ratio), and a visual time-series breakdown.
 Supports --date builder (e.g., --date 2026-05, --date "2026-05-01 +5d", or --date 2026-05-01+5d),
---from/--to ranges, and relative presets (--day, --week, --month, --year, --yesterday, --last-week, --last-month, --last-year).
+--from/--to ranges, relative presets (--day, --week, --month, --year, --yesterday, --last-week, --last-month, --last-year),
+and custom breakdown grouping via --by (hour, day, week, month, year).
 Without flags, statistics are calculated across all-time history.`,
 	Args: cobra.NoArgs,
 	RunE: runStats,
@@ -48,10 +52,16 @@ func init() {
 	statsCmd.Flags().BoolVar(&statsLastWeek, "last-week", false, "Previous 7-day period statistics")
 	statsCmd.Flags().BoolVar(&statsLastMonth, "last-month", false, "Previous calendar month statistics")
 	statsCmd.Flags().BoolVar(&statsLastYear, "last-year", false, "Previous calendar year statistics")
+	statsCmd.Flags().StringVar(&statsBy, "by", "", "Breakdown grouping interval: hour, day, week, month, or year (default: auto)")
 }
 
 func runStats(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
+
+	granularity, err := service.ParseStatsGranularity(statsBy)
+	if err != nil {
+		return err
+	}
 
 	fromTime, toTime, periodLabel, err := parsePeriodRange(PeriodOptions{
 		Date:      statsDate,
@@ -78,6 +88,7 @@ func runStats(cmd *cobra.Command, args []string) error {
 	stats, err := statsSvc.GetStats(ctx, model.StatsFilter{
 		From: fromTime,
 		To:   toTime,
+		By:   granularity,
 	})
 	if err != nil {
 		return humanizeError(err)
@@ -135,6 +146,38 @@ func runStats(cmd *cobra.Command, args []string) error {
 	}
 	fmt.Printf("Peak Hour         : %02d:00 - %02d:00\n", stats.PeakHour, (stats.PeakHour+1)%24)
 	fmt.Printf("Repeat Ratio      : %.1fx per track\n", stats.RepeatRatio)
+
+	if len(stats.Breakdown) > 0 {
+		title := stats.BreakdownTitle
+		if title == "" {
+			title = "Breakdown"
+		}
+		fmt.Printf("\n--- %s ---\n", title)
+
+		maxCount := 0
+		labelWidth := 0
+		for _, b := range stats.Breakdown {
+			if b.Count > maxCount {
+				maxCount = b.Count
+			}
+			if len(b.Label) > labelWidth {
+				labelWidth = len(b.Label)
+			}
+		}
+
+		const maxBarWidth = 28
+		for _, b := range stats.Breakdown {
+			barLen := 0
+			if maxCount > 0 && b.Count > 0 {
+				barLen = (b.Count * maxBarWidth) / maxCount
+				if barLen == 0 {
+					barLen = 1
+				}
+			}
+			bar := strings.Repeat("█", barLen)
+			fmt.Printf("  %-*s | %-28s %s\n", labelWidth, b.Label, bar, formatNumber(b.Count))
+		}
+	}
 
 	return nil
 }

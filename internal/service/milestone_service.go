@@ -46,53 +46,74 @@ func (s *MilestoneService) GetMilestones(ctx context.Context, filter model.Miles
 		return nil, fmt.Errorf("invalid --limit %d: limit cannot be negative", filter.Limit)
 	}
 
-	total, err := s.repo.CountTotalScrobbles(ctx)
+	// Fast path for single-item lookup (e.g., --limit 1)
+	if filter.Limit == 1 {
+		total, err := s.repo.CountTotalScrobbles(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		totalMatched := int(total / step)
+		report := &model.MilestoneReport{
+			TotalScrobbles: total,
+			TotalMatched:   totalMatched,
+			Step:           step,
+		}
+		if totalMatched == 0 {
+			return report, nil
+		}
+
+		pos := step
+		if filter.Reverse {
+			pos = int64(totalMatched) * step
+		}
+		entry, err := s.repo.GetScrobbleAtPosition(ctx, pos, total)
+		if err != nil {
+			return nil, err
+		}
+		if entry != nil {
+			if s.alias != nil {
+				entry.Artist = s.alias.ResolveArtistName(entry.Artist)
+				entry.Title = s.alias.ResolveTrackTitle(entry.Artist, entry.Title)
+			}
+			report.Entries = []model.MilestoneEntry{*entry}
+		}
+		return report, nil
+	}
+
+	// Single-pass CTE window query retrieves both milestone entries and total scrobble count.
+	entries, total, err := s.repo.GetMilestoneEntriesByStep(ctx, step)
 	if err != nil {
 		return nil, err
 	}
 
-	totalMatched := int(total / step)
 	report := &model.MilestoneReport{
 		TotalScrobbles: total,
-		TotalMatched:   totalMatched,
+		TotalMatched:   len(entries),
 		Step:           step,
 	}
-	if totalMatched == 0 {
+	if len(entries) == 0 {
 		return report, nil
 	}
 
-	positions := make([]int64, 0, totalMatched)
 	if filter.Reverse {
-		highestPos := int64(totalMatched) * step
-		for pos := highestPos; pos >= step; pos -= step {
-			positions = append(positions, pos)
-		}
-	} else {
-		for pos := step; pos <= total; pos += step {
-			positions = append(positions, pos)
+		for i, j := 0, len(entries)-1; i < j; i, j = i+1, j-1 {
+			entries[i], entries[j] = entries[j], entries[i]
 		}
 	}
 
-	if filter.Limit > 0 && filter.Limit < len(positions) {
-		positions = positions[:filter.Limit]
+	if filter.Limit > 0 && filter.Limit < len(entries) {
+		entries = entries[:filter.Limit]
 	}
 
-	report.Entries = make([]model.MilestoneEntry, 0, len(positions))
-	for _, pos := range positions {
-		entry, err := s.repo.GetScrobbleAtPosition(ctx, pos)
-		if err != nil {
-			return nil, err
+	if s.alias != nil {
+		for i := range entries {
+			entries[i].Artist = s.alias.ResolveArtistName(entries[i].Artist)
+			entries[i].Title = s.alias.ResolveTrackTitle(entries[i].Artist, entries[i].Title)
 		}
-		if entry == nil {
-			break
-		}
-		if s.alias != nil {
-			entry.Artist = s.alias.ResolveArtistName(entry.Artist)
-			entry.Title = s.alias.ResolveTrackTitle(entry.Artist, entry.Title)
-		}
-		report.Entries = append(report.Entries, *entry)
 	}
 
+	report.Entries = entries
 	return report, nil
 }
 
@@ -110,7 +131,7 @@ func (s *MilestoneService) GetMilestoneAt(ctx context.Context, position int64) (
 		return nil, total, nil
 	}
 
-	entry, err := s.repo.GetScrobbleAtPosition(ctx, position)
+	entry, err := s.repo.GetScrobbleAtPosition(ctx, position, total)
 	if err != nil {
 		return nil, total, err
 	}
@@ -132,24 +153,19 @@ func (s *MilestoneService) GetTopMilestoneTracks(ctx context.Context, filter mod
 		return nil, fmt.Errorf("invalid --limit %d: limit cannot be negative", filter.Limit)
 	}
 
-	total, err := s.repo.CountTotalScrobbles(ctx)
+	rawEntries, total, err := s.repo.GetMilestoneEntriesByStep(ctx, step)
 	if err != nil {
 		return nil, err
 	}
 
 	report := &model.MilestoneTopReport{
-		TotalScrobbles: total,
-		Step:           step,
+		TotalScrobbles:  total,
+		TotalMilestones: len(rawEntries),
+		Step:            step,
 	}
-	if total < step {
+	if len(rawEntries) == 0 {
 		return report, nil
 	}
-
-	rawEntries, err := s.repo.GetMilestoneEntriesByStep(ctx, step)
-	if err != nil {
-		return nil, err
-	}
-	report.TotalMilestones = len(rawEntries)
 
 	grouped := make(map[string]*model.MilestoneTopEntry, len(rawEntries))
 	for _, entry := range rawEntries {
@@ -190,24 +206,19 @@ func (s *MilestoneService) GetTopMilestoneArtists(ctx context.Context, filter mo
 		return nil, fmt.Errorf("invalid --limit %d: limit cannot be negative", filter.Limit)
 	}
 
-	total, err := s.repo.CountTotalScrobbles(ctx)
+	rawEntries, total, err := s.repo.GetMilestoneEntriesByStep(ctx, step)
 	if err != nil {
 		return nil, err
 	}
 
 	report := &model.MilestoneTopReport{
-		TotalScrobbles: total,
-		Step:           step,
+		TotalScrobbles:  total,
+		TotalMilestones: len(rawEntries),
+		Step:            step,
 	}
-	if total < step {
+	if len(rawEntries) == 0 {
 		return report, nil
 	}
-
-	rawEntries, err := s.repo.GetMilestoneEntriesByStep(ctx, step)
-	if err != nil {
-		return nil, err
-	}
-	report.TotalMilestones = len(rawEntries)
 
 	grouped := make(map[string]*model.MilestoneTopEntry, len(rawEntries))
 	for _, entry := range rawEntries {
