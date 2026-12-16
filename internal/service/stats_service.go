@@ -10,7 +10,10 @@ import (
 	"github.com/mbagusaditya/scrobbles-cli/internal/repository"
 )
 
-const fallbackTrackDurationMs int64 = 210_000 // 3.5 minutes when actual track duration is unavailable
+const (
+	fallbackTrackDurationMs int64         = 210_000 // 3.5 minutes when actual track duration is unavailable
+	sessionMaxIdleGap       time.Duration = 15 * time.Minute
+)
 
 type StatsService struct {
 	statsRepo repository.StatsRepository
@@ -60,19 +63,26 @@ func (s *StatsService) GetStats(ctx context.Context, filter model.StatsFilter) (
 
 	durationMap := s.loadDurationMap(ctx)
 
-	artistSet := make(map[string]struct{})
+	artistCounts := make(map[string]int)
+	artistNames := make(map[string]string)
 	albumSet := make(map[string]struct{})
-	trackSet := make(map[string]struct{})
+	trackCounts := make(map[string]int)
+	trackMeta := make(map[string][2]string) // [0]=title, [1]=artist
+
 	hourSlotCounts := make(map[string]int)
 	dayCounts := make(map[string]int)
 	weekCounts := make(map[string]int)
 	monthCounts := make(map[string]int)
 	yearCounts := make(map[int]int)
 	hourOfDayCounts := make(map[int]int)
+	var weekdayCounts [7]int // 0=Mon .. 6=Sun
+	var daypartCounts [4]int // 0=Morning, 1=Afternoon, 2=Evening, 3=Night
 
 	var totalScrobbles, actualDurationCount int
 	var totalDurationMs int64
 	var firstPlayed, lastPlayed time.Time
+
+	var curSession, bestSession model.StatsSessionHighlight
 
 	err = s.statsRepo.StreamScrobbleRows(ctx, filter.From, filter.To, func(row repository.ScrobbleStatRow) error {
 		t := time.Unix(row.PlayedAt, 0).Local()
@@ -89,21 +99,54 @@ func (s *StatsService) GetStats(ctx context.Context, filter model.StatsFilter) (
 		normTitle := normalizeKey(canonicalTitle)
 		trackKey := normArtist + "\x00" + normTitle
 
+		trackDurMs := fallbackTrackDurationMs
 		if durMs, ok := durationMap[trackKey]; ok && durMs > 0 {
-			totalDurationMs += durMs
+			trackDurMs = durMs
 			actualDurationCount++
-		} else {
-			totalDurationMs += fallbackTrackDurationMs
 		}
+		totalDurationMs += trackDurMs
 
 		if normArtist != "" {
-			artistSet[normArtist] = struct{}{}
+			artistCounts[normArtist]++
+			if _, exists := artistNames[normArtist]; !exists {
+				artistNames[normArtist] = canonicalArtist
+			}
 		}
 		if normAlbum != "" {
 			albumSet[normArtist+"\x00"+normAlbum] = struct{}{}
 		}
 		if normTitle != "" {
-			trackSet[trackKey] = struct{}{}
+			trackCounts[trackKey]++
+			if _, exists := trackMeta[trackKey]; !exists {
+				trackMeta[trackKey] = [2]string{canonicalTitle, canonicalArtist}
+			}
+		}
+
+		// Continuous listening session tracking (idle gap <= 15 minutes between tracks)
+		trackEnd := t.Add(time.Duration(trackDurMs) * time.Millisecond)
+		if curSession.Plays == 0 {
+			curSession = model.StatsSessionHighlight{
+				Plays:      1,
+				DurationMs: trackDurMs,
+				Start:      t,
+				End:        trackEnd,
+			}
+		} else if t.Sub(curSession.End) <= sessionMaxIdleGap {
+			curSession.Plays++
+			curSession.DurationMs += trackDurMs
+			if trackEnd.After(curSession.End) {
+				curSession.End = trackEnd
+			}
+		} else {
+			if isBetterSession(curSession, bestSession) {
+				bestSession = curSession
+			}
+			curSession = model.StatsSessionHighlight{
+				Plays:      1,
+				DurationMs: trackDurMs,
+				Start:      t,
+				End:        trackEnd,
+			}
 		}
 
 		hourSlotCounts[t.Format("2006-01-02 15")]++
@@ -112,7 +155,14 @@ func (s *StatsService) GetStats(ctx context.Context, filter model.StatsFilter) (
 		weekCounts[fmt.Sprintf("%04d-W%02d", isoYear, isoWeek)]++
 		monthCounts[t.Format("2006-01")]++
 		yearCounts[t.Year()]++
-		hourOfDayCounts[t.Hour()]++
+
+		hr := t.Hour()
+		hourOfDayCounts[hr]++
+		daypartCounts[classifyDaypart(hr)]++
+
+		monIdx := (int(t.Weekday()) + 6) % 7
+		weekdayCounts[monIdx]++
+
 		return nil
 	})
 	if err != nil {
@@ -123,7 +173,12 @@ func (s *StatsService) GetStats(ctx context.Context, filter model.StatsFilter) (
 		return &model.StatsResult{}, nil
 	}
 
+	if isBetterSession(curSession, bestSession) {
+		bestSession = curSession
+	}
+
 	activeDays := len(dayCounts)
+	activeHours := len(hourSlotCounts)
 	rangeStart, rangeEnd := firstPlayed, lastPlayed
 	if !filter.From.IsZero() {
 		rangeStart = filter.From
@@ -143,8 +198,49 @@ func (s *StatsService) GetStats(ctx context.Context, filter model.StatsFilter) (
 	peakHour, _ := findPeak(hourOfDayCounts)
 
 	var repeatRatio float64
-	if len(trackSet) > 0 {
-		repeatRatio = float64(totalScrobbles) / float64(len(trackSet))
+	if len(trackCounts) > 0 {
+		repeatRatio = float64(totalScrobbles) / float64(len(trackCounts))
+	}
+
+	topArtistKey, topArtistHits := findTopEntity(artistCounts, artistNames)
+	var topArtist model.StatsShareHighlight
+	if topArtistHits > 0 {
+		topArtist = model.StatsShareHighlight{
+			Name:     artistNames[topArtistKey],
+			Count:    topArtistHits,
+			SharePct: (float64(topArtistHits) / float64(totalScrobbles)) * 100.0,
+		}
+	}
+
+	topTrackKey, topTrackHits := findTopTrack(trackCounts, trackMeta)
+	var topTrack model.StatsShareHighlight
+	if topTrackHits > 0 {
+		meta := trackMeta[topTrackKey]
+		topTrack = model.StatsShareHighlight{
+			Name:     meta[0],
+			Detail:   meta[1],
+			Count:    topTrackHits,
+			SharePct: (float64(topTrackHits) / float64(totalScrobbles)) * 100.0,
+		}
+	}
+
+	dayparts := []model.StatsBreakdownBucket{
+		{Label: "Morning (05-11)", Count: daypartCounts[0]},
+		{Label: "Afternoon (12-17)", Count: daypartCounts[1]},
+		{Label: "Evening (18-20)", Count: daypartCounts[2]},
+		{Label: "Night (21-04)", Count: daypartCounts[3]},
+	}
+
+	var dayOfWeek []model.StatsBreakdownBucket
+	if totalDays > 1 {
+		weekdayLabels := [7]string{"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}
+		dayOfWeek = make([]model.StatsBreakdownBucket, 7)
+		for i, lbl := range weekdayLabels {
+			dayOfWeek[i] = model.StatsBreakdownBucket{
+				Label: lbl,
+				Count: weekdayCounts[i],
+			}
+		}
 	}
 
 	breakdownTitle, breakdown := buildStatsBreakdown(
@@ -160,14 +256,17 @@ func (s *StatsService) GetStats(ctx context.Context, filter model.StatsFilter) (
 
 	return &model.StatsResult{
 		TotalScrobbles:      totalScrobbles,
-		TotalArtists:        len(artistSet),
+		TotalArtists:        len(artistCounts),
 		TotalAlbums:         len(albumSet),
-		TotalTracks:         len(trackSet),
+		TotalTracks:         len(trackCounts),
 		TotalDurationMs:     totalDurationMs,
 		ActualDurationCount: actualDurationCount,
 		ActualDurationRatio: (float64(actualDurationCount) / float64(totalScrobbles)) * 100.0,
+		TopArtist:           topArtist,
+		TopTrack:            topTrack,
 		FirstScrobble:       firstPlayed,
 		LastScrobble:        lastPlayed,
+		ActiveHours:         activeHours,
 		ActiveDays:          activeDays,
 		TotalDays:           totalDays,
 		AvgPerDay:           float64(totalScrobbles) / float64(activeDays),
@@ -175,9 +274,54 @@ func (s *StatsService) GetStats(ctx context.Context, filter model.StatsFilter) (
 		PeakDayHits:         peakDayHits,
 		PeakHour:            peakHour,
 		RepeatRatio:         repeatRatio,
+		LongestSession:      bestSession,
+		Dayparts:            dayparts,
+		DayOfWeek:           dayOfWeek,
 		BreakdownTitle:      breakdownTitle,
 		Breakdown:           breakdown,
 	}, nil
+}
+
+func classifyDaypart(hour int) int {
+	switch {
+	case hour >= 5 && hour <= 11:
+		return 0 // Morning
+	case hour >= 12 && hour <= 17:
+		return 1 // Afternoon
+	case hour >= 18 && hour <= 20:
+		return 2 // Evening
+	default:
+		return 3 // Night (21:00 - 04:59)
+	}
+}
+
+func isBetterSession(candidate, current model.StatsSessionHighlight) bool {
+	if candidate.Plays != current.Plays {
+		return candidate.Plays > current.Plays
+	}
+	return candidate.DurationMs > current.DurationMs
+}
+
+func findTopEntity(counts map[string]int, names map[string]string) (string, int) {
+	var bestKey string
+	var bestVal int
+	for k, v := range counts {
+		if v > bestVal || (v == bestVal && v > 0 && strings.ToLower(names[k]) < strings.ToLower(names[bestKey])) {
+			bestKey, bestVal = k, v
+		}
+	}
+	return bestKey, bestVal
+}
+
+func findTopTrack(counts map[string]int, meta map[string][2]string) (string, int) {
+	var bestKey string
+	var bestVal int
+	for k, v := range counts {
+		if v > bestVal || (v == bestVal && v > 0 && strings.ToLower(meta[k][0]) < strings.ToLower(meta[bestKey][0])) {
+			bestKey, bestVal = k, v
+		}
+	}
+	return bestKey, bestVal
 }
 
 func resolveStatsGranularity(requested model.StatsGranularity, rangeStart, rangeEnd time.Time) (model.StatsGranularity, error) {

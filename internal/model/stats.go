@@ -21,10 +21,26 @@ type StatsFilter struct {
 	By   StatsGranularity
 }
 
-// StatsBreakdownBucket merepresentasikan satu batang (jam, hari, minggu, bulan, atau tahun) pada grafik distribusi.
+// StatsBreakdownBucket merepresentasikan satu batang pada grafik distribusi scrobble.
 type StatsBreakdownBucket struct {
 	Label string
 	Count int
+}
+
+// StatsShareHighlight menyimpan entitas teratas beserta jumlah putar dan persentase dominasinya.
+type StatsShareHighlight struct {
+	Name     string
+	Detail   string
+	Count    int
+	SharePct float64
+}
+
+// StatsSessionHighlight menyimpan sesi mendengarkan beruntun terpanjang (jeda antar-lagu <= 15 menit).
+type StatsSessionHighlight struct {
+	Plays      int
+	DurationMs int64
+	Start      time.Time
+	End        time.Time
 }
 
 // StatsResult menampung hasil lengkap ringkasan statistik mendengarkan.
@@ -40,16 +56,26 @@ type StatsResult struct {
 	ActualDurationCount int     // Jumlah scrobble yang memiliki durasi aktual (> 0 ms)
 	ActualDurationRatio float64 // Persentase scrobble dengan durasi aktual (0.0 - 100.0)
 
-	// Rentang & Metrik Tambahan
-	FirstScrobble time.Time
-	LastScrobble  time.Time
-	ActiveDays    int
-	TotalDays     int
-	AvgPerDay     float64
-	PeakDayDate   string
-	PeakDayHits   int
-	PeakHour      int
-	RepeatRatio   float64
+	// Konsentrasi Entitas Teratas
+	TopArtist StatsShareHighlight
+	TopTrack  StatsShareHighlight
+
+	// Rentang & Metrik Kebiasaan
+	FirstScrobble  time.Time
+	LastScrobble   time.Time
+	ActiveHours    int
+	ActiveDays     int
+	TotalDays      int
+	AvgPerDay      float64
+	PeakDayDate    string
+	PeakDayHits    int
+	PeakHour       int
+	RepeatRatio    float64
+	LongestSession StatsSessionHighlight
+
+	// Ritme Waktu Harian & Mingguan
+	Dayparts  []StatsBreakdownBucket
+	DayOfWeek []StatsBreakdownBucket
 
 	// Breakdown Distribusi Waktu
 	BreakdownTitle string
