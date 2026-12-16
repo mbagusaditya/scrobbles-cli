@@ -35,7 +35,8 @@ using a local-first SQLite database with explicit Turso Cloud replication.
 - **Artist & Track Alias Normalization (`alias`):** Maps alternate artist
   names (native scripts, romanizations) and track titles (translations,
   remasters, regional variants) to canonical names in `~/.config/scrobbles/aliases.json`
-  so plays, durations, and rankings merge cleanly across all commands without
+  using symmetric `alias track` and `alias artist` subcommands so plays,
+  durations, and rankings merge cleanly across all commands without
   mutating historical records.
 - **Relational Entity Resolution & Duration Sync (`resolve`):** Links
   raw scrobble logs to normalized `artists` and `tracks` tables in
@@ -50,13 +51,16 @@ using a local-first SQLite database with explicit Turso Cloud replication.
   `list`, `info`, `history`, `milestone`, `wrapped`):**
     - Total listening time (using actual track durations with
       automatic fallback), active days, daily averages, peak listening
-      day/hour, and repeat ratio.
+      day/hour, repeat ratio, and visual time-series breakdown charts
+      (`--by hour|day|week|month|year`) strictly bounded to the queried window.
     - Top tracks, artists, and albums over any date window with automatic
       artist and track alias merging.
     - Combined catalog metadata (tags, listeners, summary) paired with
       personal listening history and library share ratio.
-    - Chronological scrobble milestones (`milestone`) at customizable intervals
-      or exact scrobble positions.
+    - Chronological scrobble milestones (`milestone`) and milestone
+      leaderboards (`milestone top track|artist`) with customizable
+      `--step` intervals, `--min`/`--max` position bounds, exact `--at`
+      lookups, and `--reverse`/`--limit` controls.
     - Retrospective yearly, monthly, and custom `--date` `wrapped` reports
       with structured `--json` export and cross-platform UTF-8 `--copy`
       clipboard integration.
@@ -83,7 +87,6 @@ Clone the repository:
 ```bash
 git clone [https://github.com/mbagusaditya/scrobbles-cli.git](https://github.com/mbagusaditya/scrobbles-cli.git)
 cd scrobbles-cli
-
 ```
 
 Run the automated build and installation script:
@@ -227,32 +230,33 @@ scrobbles dedupe --apply --window 45s
 ### 3. Manage Artist & Track Aliases
 
 ```bash
-# Add a canonical artist name mapping
+# Add, list, or remove canonical artist name mappings
 scrobbles alias artist add --from "トゲナシトゲアリ" --to "TOGENASHI TOGEARI"
-
-# List or remove artist alias rules
 scrobbles alias artist list
 scrobbles alias artist remove 1
 
-# Add a canonical track title mapping
-scrobbles alias add --artist "MyGO!!!!!" --from "Sunday" --to "騒混出"
+# Add, list, or remove canonical track title mappings
+scrobbles alias track add --artist "MyGO!!!!!" --from "Sunday" --to "騒混出"
+scrobbles alias track list
+scrobbles alias track remove 1
 
-# List all configured artist and track aliases
+# List all configured artist and track aliases together
 scrobbles alias list
-
-# Remove a track alias rule by index
-scrobbles alias remove 1
 
 ```
 
 ### 4. Inspect Listening Statistics, Rankings, Milestones & Wrapped
 
 ```bash
-# Overall listening summary (total duration, active days, peak day/hour, repeat ratio)
+# Overall listening summary with automatic time-series breakdown
 scrobbles stats
 scrobbles stats --date 2026-05
 scrobbles stats --date "2026-05-05 +5d"
 scrobbles stats --last-month
+
+# Override breakdown interval (--by hour | day | week | month | year)
+scrobbles stats --year --by week
+scrobbles stats --date "2026-12 -3m" --by month
 
 # Top tracks, artists, or albums
 scrobbles top track --limit 15
@@ -264,10 +268,15 @@ scrobbles latest track
 scrobbles latest artist
 scrobbles latest album
 
-# Chronological scrobble milestones
+# Chronological scrobble milestones & position range filtering
 scrobbles milestone
-scrobbles milestone --step 5000
+scrobbles milestone --step 100 --min 20000 --max 21000
+scrobbles milestone --step 100 --reverse --limit 10
 scrobbles milestone --at 25000
+
+# Rank tracks or artists that landed most often on milestones
+scrobbles milestone top track --step 100 --limit 10
+scrobbles milestone top artist --step 100 --min 20000 --max 27000
 
 # Yearly, monthly, or custom date-range retrospective Wrapped report
 scrobbles wrapped --year 2026

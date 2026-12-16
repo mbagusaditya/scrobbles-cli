@@ -25,7 +25,9 @@
 | v1.8.0  | Retrospective Music Wrapped                                   | Completed |
 | v2.0.0  | Multi-Provider Migration, CLI Config, Backfill & English UI   | Completed |
 | v2.1.0  | Date Range Builder, Relative Presets & Rocksky Provider       | Completed |
-| v2.2.0  | Duplicate Scrobble Cleanup, Milestones & Artist Alias Support | Currently |
+| v2.2.0  | Duplicate Scrobble Cleanup, Milestones & Artist Alias Support | Completed |
+| v2.3.0  | Milestone Top Leaderboards, Symmetric Alias CLI & Flag Parity | Completed |
+| v2.4.0  | Time-Series Stats Breakdown, Single-Pass Milestone & Range UX | Currently |
 
 ## Release History
 
@@ -105,6 +107,19 @@
 - **Chronological Scrobble Milestones (`scrobbles milestone`):** Added milestone tracking to inspect every N-th scrobble (`--step`, default `1000`) or query an exact chronological scrobble position (`--at`).
 - **v2.2.1:** Extended `aliases.json` and `AliasService` with **Artist Name Alias Normalization** (`scrobbles alias artist add|list|remove`), merging canonical artist variants across `top`, `stats`, `info`, `latest`, `list`, `wrapped`, `sync`, `resolve`, `dedupe`, and `milestone` without mutating raw database rows.
 
+### v2.3.0 — Milestone Top Leaderboards, Symmetric Alias CLI & Flag Parity
+
+- **Milestone Top Leaderboards (`scrobbles milestone top [track|artist]`):** Added leaderboard rankings showing which canonical tracks or artists appeared most frequently on chronological milestone positions, complete with share percentages and milestone number previews.
+- **Symmetric Alias Subcommands (`scrobbles alias track|artist add|list|remove`):** Standardized track and artist alias management under symmetric noun-verb subcommands while retaining backward-compatible root shortcuts.
+- **Ordering & Limit Flag Parity (`--reverse`, `--limit`):** Standardized `-r/--reverse` and `-n/--limit` flags across `milestone` and `milestone top` for consistent ascending/descending inspection.
+
+### v2.4.0 — Time-Series Stats Breakdown, Single-Pass Milestone & Range UX
+
+- **Time-Series Breakdown Visualization (`scrobbles stats --by`):** Added ASCII bar distribution charts (`Hourly`, `Daily`, `Weekly`, `Monthly`, `Yearly`) to `scrobbles stats` with automatic interval selection, `--by` override (`hour`, `day`, `week`, `month`, `year`), and range span guardrails.
+- **Single-Pass Milestone CTE Optimization:** Eliminated N+1 `LIMIT/OFFSET` queries in `MilestoneRepository` by computing `ROW_NUMBER()` and `COUNT(*) OVER ()` in a single CTE scan, alongside reverse-offset lookups for upper-half single-position queries.
+- **v2.4.1:** Enforced strict `rangeStart`–`rangeEnd` bounds across all `stats` breakdown granularities so out-of-window months or hours are never padded as zero.
+- **v2.4.2:** Added inclusive `--min` and `--max` scrobble position range filters to `milestone` and `milestone top` for jumping directly into specific milestone windows without manual offset math.
+
 ---
 
-_Last updated: December 8, 2026_
+_Last updated: December 17, 2026_
