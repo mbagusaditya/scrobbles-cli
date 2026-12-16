@@ -243,12 +243,12 @@ func buildStatsBreakdown(
 
 	switch by {
 	case model.StatsGranularityHour:
-		startDay := time.Date(rangeStart.Year(), rangeStart.Month(), rangeStart.Day(), 0, 0, 0, 0, loc)
-		endHour := time.Date(rangeEnd.Year(), rangeEnd.Month(), rangeEnd.Day(), 23, 0, 0, 0, loc)
+		startHour := time.Date(rangeStart.Year(), rangeStart.Month(), rangeStart.Day(), rangeStart.Hour(), 0, 0, 0, loc)
+		endHour := time.Date(rangeEnd.Year(), rangeEnd.Month(), rangeEnd.Day(), rangeEnd.Hour(), 0, 0, 0, loc)
 		multiDay := spanDays > 1
 
 		var buckets []model.StatsBreakdownBucket
-		for cur := startDay; !cur.After(endHour); cur = cur.Add(time.Hour) {
+		for cur := startHour; !cur.After(endHour); cur = cur.Add(time.Hour) {
 			label := cur.Format("15:00")
 			if multiDay {
 				label = cur.Format("Jan 02 15:00")
@@ -316,13 +316,7 @@ func buildStatsBreakdown(
 	default: // model.StatsGranularityMonth
 		startMonth := time.Date(rangeStart.Year(), rangeStart.Month(), 1, 0, 0, 0, 0, loc)
 		endMonth := time.Date(rangeEnd.Year(), rangeEnd.Month(), 1, 0, 0, 0, 0, loc)
-
 		singleYear := startMonth.Year() == endMonth.Year()
-		if singleYear {
-			year := startMonth.Year()
-			startMonth = time.Date(year, time.January, 1, 0, 0, 0, 0, loc)
-			endMonth = time.Date(year, time.December, 1, 0, 0, 0, 0, loc)
-		}
 
 		var buckets []model.StatsBreakdownBucket
 		for cur := startMonth; !cur.After(endMonth); cur = cur.AddDate(0, 1, 0) {
