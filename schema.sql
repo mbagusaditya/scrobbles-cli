@@ -41,3 +41,9 @@ CREATE INDEX `idx_scrobble_logs_raw_artist` ON `scrobble_logs` (`raw_artist`);
 CREATE INDEX `idx_scrobble_logs_track_id` ON `scrobble_logs` (`track_id`);
 CREATE UNIQUE INDEX `idx_scrobble_logs_unique_event` ON `scrobble_logs` (`raw_artist`,`raw_title`,`played_at`);
 CREATE INDEX `idx_scrobble_logs_played_at` ON `scrobble_logs` (`played_at`);
+
+-- DROP INDEX IF EXISTS artists_name_unique;
+-- DROP INDEX IF EXISTS idx_tracks_artist_id;
+-- DROP INDEX IF EXISTS idx_scrobble_logs_unresolved;
+-- DROP INDEX IF EXISTS idx_scrobble_logs_artist_title;
+-- DROP INDEX IF EXISTS idx_scrobble_logs_raw_artist;

@@ -48,21 +48,15 @@ func (s *ResolverService) ResolveUnlinkedScrobbles(ctx context.Context, batchSiz
 
 	result := &model.ResolveResult{}
 
-	for {
-		remainingCount, err := s.resolverRepo.CountUnlinked(ctx)
-		if err != nil {
-			return result, err
-		}
-		if remainingCount == 0 {
-			break
-		}
+	remainingCount, err := s.resolverRepo.CountUnlinked(ctx)
+	if err != nil || remainingCount == 0 {
+		return result, err
+	}
 
+	for remainingCount > 0 {
 		items, err := s.resolverRepo.FetchUnlinkedBatch(ctx, batchSize)
-		if err != nil {
+		if err != nil || len(items) == 0 {
 			return result, err
-		}
-		if len(items) == 0 {
-			break
 		}
 
 		batchRes, err := s.resolverRepo.LinkUnresolvedBatch(ctx, items)
@@ -74,15 +68,15 @@ func (s *ResolverService) ResolveUnlinkedScrobbles(ctx context.Context, batchSiz
 		result.TotalNewTracks += batchRes.NewTracks
 		result.TotalUpdatedLogs += batchRes.UpdatedLogs
 
-		remainingAfter := remainingCount - batchRes.UpdatedLogs
-		if remainingAfter < 0 {
-			remainingAfter = 0
+		remainingCount -= batchRes.UpdatedLogs
+		if remainingCount < 0 {
+			remainingCount = 0
 		}
 
 		if onProgress != nil {
 			onProgress(model.ResolveProgress{
 				BatchProcessed: len(items),
-				Remaining:      remainingAfter,
+				Remaining:      remainingCount,
 				NewArtists:     batchRes.NewArtists,
 				NewTracks:      batchRes.NewTracks,
 				UpdatedLogs:    batchRes.UpdatedLogs,
@@ -168,11 +162,12 @@ func (s *ResolverService) buildInitialDurationCache(ctx context.Context) map[str
 	}
 
 	for rawKey, durMs := range known {
-		parts := strings.SplitN(rawKey, "\x00", 2)
-		if len(parts) == 2 {
-			canonicalArtist := s.resolveCanonicalArtist(parts[0])
-			canonicalTitle := s.resolveCanonicalTitle(canonicalArtist, parts[1])
-			cache[aliasKey(canonicalArtist, canonicalTitle)] = durMs
+		if artist, title, ok := strings.Cut(rawKey, "\x00"); ok {
+			canonicalArtist := s.resolveCanonicalArtist(artist)
+			key := aliasKey(canonicalArtist, s.resolveCanonicalTitle(canonicalArtist, title))
+			if durMs > cache[key] {
+				cache[key] = durMs
+			}
 		}
 	}
 	return cache
@@ -184,10 +179,15 @@ func (s *ResolverService) fetchDurationFromAPI(ctx context.Context, artist, cano
 	}
 
 	info, err := s.metadata.GetTrackInfo(ctx, artist, canonicalTitle)
-	if err == nil && info.DurationMs > 0 {
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return 0, ctxErr
+		}
+		return 0, nil
+	}
+	if info.DurationMs > 0 {
 		return info.DurationMs, nil
 	}
-
 	return 0, nil
 }
 

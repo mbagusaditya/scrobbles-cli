@@ -79,31 +79,65 @@ func (r *sqlResolverRepository) LinkUnresolvedBatch(ctx context.Context, items [
 	}
 	defer tx.Rollback()
 
-	// 1. Preload master artists & tracks ke map memori (2 SELECT saja, nol N+1 query)
-	artistMap, err := loadArtistMapTx(ctx, tx)
+	// 1. Preload hanya master artists & tracks yang relevan dengan batch ini (scoped preload, nol full scan).
+	artistNames := uniqueArtistNames(items)
+	artistMap, err := loadArtistMapByNamesTx(ctx, tx, artistNames)
 	if err != nil {
 		return res, err
 	}
-	trackMap, err := loadTrackMapTx(ctx, tx)
+
+	existingArtistIDs := make([]string, 0, len(artistMap))
+	for _, id := range artistMap {
+		existingArtistIDs = append(existingArtistIDs, id)
+	}
+	trackMap, err := loadTrackMapByArtistIDsTx(ctx, tx, existingArtistIDs)
 	if err != nil {
 		return res, err
 	}
+
+	// 2. Siapkan prepared statement satu kali di luar loop.
+	insertArtistStmt, err := tx.PrepareContext(ctx, `
+		INSERT OR IGNORE INTO artists (id, name, created_at) VALUES (?, ?, ?)
+	`)
+	if err != nil {
+		return res, err
+	}
+	defer insertArtistStmt.Close()
+
+	insertTrackStmt, err := tx.PrepareContext(ctx, `
+		INSERT OR IGNORE INTO tracks (id, artist_id, title, album_name, created_at) VALUES (?, ?, ?, ?, ?)
+	`)
+	if err != nil {
+		return res, err
+	}
+	defer insertTrackStmt.Close()
+
+	updateLogStmt, err := tx.PrepareContext(ctx, `
+		UPDATE scrobble_logs SET track_id = ?
+		WHERE raw_artist = ? AND raw_title = ?
+		  AND (raw_album = ? OR (raw_album IS NULL AND ? = ''))
+		  AND track_id IS NULL
+	`)
+	if err != nil {
+		return res, err
+	}
+	defer updateLogStmt.Close()
 
 	now := time.Now().Unix()
 
 	for _, it := range items {
-		// 2. Pastikan artist ada
+		// 3. Pastikan artist ada
 		artistID, exists := artistMap[it.RawArtist]
 		if !exists {
 			artistID = uuid.NewString()
-			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO artists (id, name, created_at) VALUES (?, ?, ?)`, artistID, it.RawArtist, now); err != nil {
+			if _, err := insertArtistStmt.ExecContext(ctx, artistID, it.RawArtist, now); err != nil {
 				return res, err
 			}
 			artistMap[it.RawArtist] = artistID
 			res.NewArtists++
 		}
 
-		// 3. Pastikan track ada
+		// 4. Pastikan track ada
 		key := trackLookupKey{artistID: artistID, title: it.RawTitle, album: it.RawAlbum}
 		trackID, exists := trackMap[key]
 		if !exists {
@@ -112,20 +146,15 @@ func (r *sqlResolverRepository) LinkUnresolvedBatch(ctx context.Context, items [
 			if strings.TrimSpace(it.RawAlbum) != "" {
 				albumVal = sql.NullString{String: it.RawAlbum, Valid: true}
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO tracks (id, artist_id, title, album_name, created_at) VALUES (?, ?, ?, ?, ?)`, trackID, artistID, it.RawTitle, albumVal, now); err != nil {
+			if _, err := insertTrackStmt.ExecContext(ctx, trackID, artistID, it.RawTitle, albumVal, now); err != nil {
 				return res, err
 			}
 			trackMap[key] = trackID
 			res.NewTracks++
 		}
 
-		// 4. Tautkan track_id pada scrobble_logs
-		upd, err := tx.ExecContext(ctx, `
-			UPDATE scrobble_logs SET track_id = ?
-			WHERE raw_artist = ? AND raw_title = ?
-			  AND (raw_album = ? OR (raw_album IS NULL AND ? = ''))
-			  AND track_id IS NULL
-		`, trackID, it.RawArtist, it.RawTitle, it.RawAlbum, it.RawAlbum)
+		// 5. Tautkan track_id pada scrobble_logs
+		upd, err := updateLogStmt.ExecContext(ctx, trackID, it.RawArtist, it.RawTitle, it.RawAlbum, it.RawAlbum)
 		if err != nil {
 			return res, fmt.Errorf("gagal update track_id di scrobble_logs: %w", err)
 		}
@@ -140,39 +169,73 @@ func (r *sqlResolverRepository) LinkUnresolvedBatch(ctx context.Context, items [
 	return res, nil
 }
 
-func loadArtistMapTx(ctx context.Context, tx *sql.Tx) (map[string]string, error) {
-	rows, err := tx.QueryContext(ctx, "SELECT id, name FROM artists")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	m := make(map[string]string)
-	for rows.Next() {
-		var id, name string
-		if err := rows.Scan(&id, &name); err != nil {
-			return nil, err
+func uniqueArtistNames(items []model.UnresolvedTrackItem) []string {
+	seen := make(map[string]struct{}, len(items))
+	names := make([]string, 0, len(items))
+	for _, it := range items {
+		if _, ok := seen[it.RawArtist]; !ok {
+			seen[it.RawArtist] = struct{}{}
+			names = append(names, it.RawArtist)
 		}
-		m[name] = id
 	}
-	return m, rows.Err()
+	return names
 }
 
-func loadTrackMapTx(ctx context.Context, tx *sql.Tx) (map[trackLookupKey]string, error) {
-	rows, err := tx.QueryContext(ctx, "SELECT id, artist_id, title, COALESCE(album_name, '') FROM tracks")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+func loadArtistMapByNamesTx(ctx context.Context, tx *sql.Tx, names []string) (map[string]string, error) {
+	m := make(map[string]string, len(names))
+	for i := 0; i < len(names); i += inClauseChunkSize {
+		end := min(i+inClauseChunkSize, len(names))
+		chunk := names[i:end]
 
-	m := make(map[trackLookupKey]string)
-	for rows.Next() {
-		var id string
-		var k trackLookupKey
-		if err := rows.Scan(&id, &k.artistID, &k.title, &k.album); err != nil {
+		query := fmt.Sprintf(`SELECT id, name FROM artists WHERE name IN (%s)`, placeholders(len(chunk)))
+		rows, err := tx.QueryContext(ctx, query, toAnySlice(chunk)...)
+		if err != nil {
 			return nil, err
 		}
-		m[k] = id
+
+		for rows.Next() {
+			var id, name string
+			if err := rows.Scan(&id, &name); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			m[name] = id
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		_ = rows.Close()
 	}
-	return m, rows.Err()
+	return m, nil
+}
+
+func loadTrackMapByArtistIDsTx(ctx context.Context, tx *sql.Tx, artistIDs []string) (map[trackLookupKey]string, error) {
+	m := make(map[trackLookupKey]string)
+	for i := 0; i < len(artistIDs); i += inClauseChunkSize {
+		end := min(i+inClauseChunkSize, len(artistIDs))
+		chunk := artistIDs[i:end]
+
+		query := fmt.Sprintf(`SELECT id, artist_id, title, COALESCE(album_name, '') FROM tracks WHERE artist_id IN (%s)`, placeholders(len(chunk)))
+		rows, err := tx.QueryContext(ctx, query, toAnySlice(chunk)...)
+		if err != nil {
+			return nil, err
+		}
+
+		for rows.Next() {
+			var id string
+			var k trackLookupKey
+			if err := rows.Scan(&id, &k.artistID, &k.title, &k.album); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			m[k] = id
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		_ = rows.Close()
+	}
+	return m, nil
 }

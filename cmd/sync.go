@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/period"
 )
 
 var (
@@ -96,7 +97,7 @@ func init() {
 func runSync(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
 
-	fromTime, toTime, _, err := parsePeriodRange(PeriodOptions{
+	fromTime, toTime, _, err := period.ParseRange(period.Options{
 		Date:      syncDate,
 		From:      syncFrom,
 		To:        syncTo,

@@ -8,76 +8,6 @@ import (
 	"github.com/mbagusaditya/scrobbles-cli/internal/repository"
 )
 
-const maxAliasResolutionHops = 5
-
-type artistAliasIndex map[string]string
-type trackAliasIndex map[string]string
-
-func newArtistAliasIndex(artists []model.ArtistAlias) artistAliasIndex {
-	idx := make(artistAliasIndex, len(artists))
-	for _, item := range artists {
-		from := artistAliasKey(item.From)
-		to := strings.TrimSpace(item.To)
-		if from != "" && to != "" {
-			idx[from] = to
-		}
-	}
-	return idx
-}
-
-func newTrackAliasIndex(tracks []model.TrackAlias, artistIdx artistAliasIndex) trackAliasIndex {
-	idx := make(trackAliasIndex, len(tracks))
-	for _, item := range tracks {
-		canonicalArtist := artistIdx.resolve(item.Artist)
-		idx[aliasKey(canonicalArtist, item.From)] = strings.TrimSpace(item.To)
-	}
-	return idx
-}
-
-func artistAliasKey(artist string) string {
-	return strings.ToLower(strings.TrimSpace(artist))
-}
-
-func aliasKey(artist, title string) string {
-	return strings.ToLower(strings.TrimSpace(artist)) + "\x00" + strings.ToLower(strings.TrimSpace(title))
-}
-
-func (idx artistAliasIndex) resolve(artist string) string {
-	cleanArtist := strings.TrimSpace(artist)
-	if len(idx) == 0 || cleanArtist == "" {
-		return cleanArtist
-	}
-
-	current := cleanArtist
-	for range maxAliasResolutionHops {
-		next, found := idx[artistAliasKey(current)]
-		if !found || strings.EqualFold(next, current) {
-			break
-		}
-		current = next
-	}
-
-	return current
-}
-
-func (idx trackAliasIndex) resolve(canonicalArtist, title string) string {
-	cleanTitle := strings.TrimSpace(title)
-	if len(idx) == 0 || cleanTitle == "" {
-		return cleanTitle
-	}
-
-	current := cleanTitle
-	for range maxAliasResolutionHops {
-		next, found := idx[aliasKey(canonicalArtist, current)]
-		if !found || strings.EqualFold(next, current) {
-			break
-		}
-		current = next
-	}
-
-	return current
-}
-
 // AliasService manages in-memory canonical resolution and persistence for artist and track aliases.
 type AliasService struct {
 	repo        repository.AliasRepository
@@ -125,6 +55,14 @@ func (s *AliasService) Reload() error {
 func (s *AliasService) rebuildIndexes() {
 	s.artistIndex = newArtistAliasIndex(s.cfg.Artists)
 	s.trackIndex = newTrackAliasIndex(s.cfg.Tracks, s.artistIndex)
+}
+
+func (s *AliasService) persist() error {
+	if err := s.repo.Save(s.cfg); err != nil {
+		return err
+	}
+	s.rebuildIndexes()
+	return nil
 }
 
 // ResolveArtistName returns the canonical artist name for a raw artist string.
@@ -231,28 +169,24 @@ func (s *AliasService) AddArtistAlias(fromArtist, toArtist string) error {
 	}
 
 	s.upsertArtistRule(fromArtist, toArtist)
-
-	if err := s.repo.Save(s.cfg); err != nil {
-		return err
-	}
-
-	s.rebuildIndexes()
-	return nil
+	return s.persist()
 }
 
 func (s *AliasService) RemoveArtistAlias(index int) (*model.ArtistAlias, error) {
-	if index < 1 || index > len(s.cfg.Artists) {
-		return nil, fmt.Errorf("invalid index %d (choose between 1 and %d)", index, len(s.cfg.Artists))
+	if s.cfg == nil || index < 1 || index > len(s.cfg.Artists) {
+		maxIdx := 0
+		if s.cfg != nil {
+			maxIdx = len(s.cfg.Artists)
+		}
+		return nil, fmt.Errorf("invalid index %d (choose between 1 and %d)", index, maxIdx)
 	}
 
 	removed := s.cfg.Artists[index-1]
 	s.cfg.Artists = append(s.cfg.Artists[:index-1], s.cfg.Artists[index:]...)
 
-	if err := s.repo.Save(s.cfg); err != nil {
+	if err := s.persist(); err != nil {
 		return nil, err
 	}
-
-	s.rebuildIndexes()
 	return &removed, nil
 }
 
@@ -309,28 +243,24 @@ func (s *AliasService) AddTrackAlias(artist, fromTitle, toTitle string) error {
 	}
 
 	s.upsertTrackRule(artist, fromTitle, toTitle)
-
-	if err := s.repo.Save(s.cfg); err != nil {
-		return err
-	}
-
-	s.rebuildIndexes()
-	return nil
+	return s.persist()
 }
 
 func (s *AliasService) RemoveTrackAlias(index int) (*model.TrackAlias, error) {
-	if index < 1 || index > len(s.cfg.Tracks) {
-		return nil, fmt.Errorf("invalid index %d (choose between 1 and %d)", index, len(s.cfg.Tracks))
+	if s.cfg == nil || index < 1 || index > len(s.cfg.Tracks) {
+		maxIdx := 0
+		if s.cfg != nil {
+			maxIdx = len(s.cfg.Tracks)
+		}
+		return nil, fmt.Errorf("invalid index %d (choose between 1 and %d)", index, maxIdx)
 	}
 
 	removed := s.cfg.Tracks[index-1]
 	s.cfg.Tracks = append(s.cfg.Tracks[:index-1], s.cfg.Tracks[index:]...)
 
-	if err := s.repo.Save(s.cfg); err != nil {
+	if err := s.persist(); err != nil {
 		return nil, err
 	}
-
-	s.rebuildIndexes()
 	return &removed, nil
 }
 

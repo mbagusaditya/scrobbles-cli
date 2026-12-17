@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/period"
 )
 
 var (
@@ -63,7 +64,7 @@ func init() {
 func runInfo(cmd *cobra.Command, targetType, query string) error {
 	ctx := cmd.Context()
 
-	fromTime, toTime, periodLabel, err := parseDateRange(infoFrom, infoTo)
+	fromTime, toTime, periodLabel, err := period.ParseDateRange(infoFrom, infoTo)
 	if err != nil {
 		return err
 	}

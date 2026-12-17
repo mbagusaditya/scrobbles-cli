@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/period"
 )
 
 var (
@@ -68,14 +69,14 @@ func runWrapped(cmd *cobra.Command, args []string) error {
 		if wrappedYear != 0 || wrappedMonth != 0 {
 			return fmt.Errorf("--date cannot be combined with --year or --month")
 		}
-		fromTime, toTime, periodLabel, err = parseDateBuilder(wrappedDate)
+		fromTime, toTime, periodLabel, err = period.ParseDateBuilder(wrappedDate)
 		if err != nil {
 			return err
 		}
 		// Hide multi-month bar breakdown when the window spans <= 62 days.
 		isMonthly = toTime.Sub(fromTime) <= 62*24*time.Hour
 	} else {
-		fromTime, toTime, periodLabel, isMonthly, err = parseCalendarPeriod(wrappedYear, wrappedMonth)
+		fromTime, toTime, periodLabel, isMonthly, err = period.ParseCalendar(wrappedYear, wrappedMonth)
 		if err != nil {
 			return err
 		}

@@ -1,4 +1,4 @@
-package replica
+package repository
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 )
 
 // ListScrobbleFingerprints scans lightweight composite keys using the covering unique index.
-func (r *Repository) ListScrobbleFingerprints(ctx context.Context) ([]model.ScrobbleFingerprint, error) {
+func (r *ReplicaRepository) ListScrobbleFingerprints(ctx context.Context) ([]model.ScrobbleFingerprint, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT played_at, raw_artist, raw_title
 		FROM scrobble_logs
@@ -33,8 +33,8 @@ func (r *Repository) ListScrobbleFingerprints(ctx context.Context) ([]model.Scro
 }
 
 // ListScrobbleLogsByFingerprints fetches full scrobble_logs rows matching the given fingerprints
-// in safe bind-parameter chunks (250 tuples per query).
-func (r *Repository) ListScrobbleLogsByFingerprints(ctx context.Context, fps []model.ScrobbleFingerprint) ([]model.ReplicaScrobbleLog, error) {
+// in safe bind-parameter chunks (250 tuples per query), matching idx_scrobble_logs_unique_event column order.
+func (r *ReplicaRepository) ListScrobbleLogsByFingerprints(ctx context.Context, fps []model.ScrobbleFingerprint) ([]model.ReplicaScrobbleLog, error) {
 	if len(fps) == 0 {
 		return nil, nil
 	}
@@ -48,12 +48,12 @@ func (r *Repository) ListScrobbleLogsByFingerprints(ctx context.Context, fps []m
 		query := fmt.Sprintf(`
 			SELECT id, track_id, raw_title, raw_artist, raw_album, played_at, created_at
 			FROM scrobble_logs
-			WHERE (played_at, raw_artist, raw_title) IN (%s)
+			WHERE (raw_artist, raw_title, played_at) IN (%s)
 		`, tuplePlaceholders)
 
 		args := make([]any, 0, len(chunk)*3)
 		for _, fp := range chunk {
-			args = append(args, fp.PlayedAt, fp.RawArtist, fp.RawTitle)
+			args = append(args, fp.RawArtist, fp.RawTitle, fp.PlayedAt)
 		}
 
 		rows, err := r.db.QueryContext(ctx, query, args...)
@@ -87,7 +87,7 @@ func (r *Repository) ListScrobbleLogsByFingerprints(ctx context.Context, fps []m
 }
 
 // ListScrobbleLogsSince fetches scrobble_logs starting from minPlayedAt (or all logs if minPlayedAt <= 0).
-func (r *Repository) ListScrobbleLogsSince(ctx context.Context, minPlayedAt int64) ([]model.ReplicaScrobbleLog, error) {
+func (r *ReplicaRepository) ListScrobbleLogsSince(ctx context.Context, minPlayedAt int64) ([]model.ReplicaScrobbleLog, error) {
 	var rows *sql.Rows
 	var err error
 
@@ -124,8 +124,8 @@ func (r *Repository) ListScrobbleLogsSince(ctx context.Context, minPlayedAt int6
 	return logs, rows.Err()
 }
 
-// UpsertScrobbleLogsBatch inserts new scrobbles idempotently and links track_id if previously NULL.
-func (r *Repository) UpsertScrobbleLogsBatch(ctx context.Context, batch []model.ReplicaScrobbleLog) (int, error) {
+// UpsertScrobbleLogsBatch inserts new scrobbles idempotently and links track_id only when previously NULL.
+func (r *ReplicaRepository) UpsertScrobbleLogsBatch(ctx context.Context, batch []model.ReplicaScrobbleLog) (int, error) {
 	if len(batch) == 0 {
 		return 0, nil
 	}
@@ -140,7 +140,8 @@ func (r *Repository) UpsertScrobbleLogsBatch(ctx context.Context, batch []model.
 		INSERT INTO scrobble_logs (id, track_id, raw_title, raw_artist, raw_album, played_at, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(raw_artist, raw_title, played_at) DO UPDATE SET
-			track_id = COALESCE(scrobble_logs.track_id, excluded.track_id)
+			track_id = excluded.track_id
+		WHERE scrobble_logs.track_id IS NULL AND excluded.track_id IS NOT NULL
 	`)
 	if err != nil {
 		return 0, err

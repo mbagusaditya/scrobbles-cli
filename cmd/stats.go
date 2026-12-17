@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/period"
 	"github.com/mbagusaditya/scrobbles-cli/internal/service"
 )
 
@@ -65,7 +66,7 @@ func runStats(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	fromTime, toTime, periodLabel, err := parsePeriodRange(PeriodOptions{
+	fromTime, toTime, periodLabel, err := period.ParseRange(period.Options{
 		Date:      statsDate,
 		From:      statsFrom,
 		To:        statsTo,

@@ -54,7 +54,6 @@ var aliasListCmd = &cobra.Command{
 				fmt.Println()
 			}
 		}
-
 		if len(trackAliases) > 0 {
 			printTrackAliasSection(trackAliases, aliasListLimit, aliasListReverse)
 		}
@@ -81,12 +80,10 @@ var aliasArtistListCmd = &cobra.Command{
 
 		aliases := aliasSvc.ListArtistAliases()
 		fmt.Printf("Config file: %s\n\n", aliasSvc.ConfigPath())
-
 		if len(aliases) == 0 {
 			fmt.Println("No artist alias rules registered yet.")
 			return nil
 		}
-
 		printArtistAliasSection(aliases, aliasListLimit, aliasListReverse)
 		return nil
 	},
@@ -102,11 +99,9 @@ var aliasArtistAddCmd = &cobra.Command{
 		if err != nil {
 			return humanizeError(err)
 		}
-
 		if err := aliasSvc.AddArtistAlias(artistAliasFrom, artistAliasTo); err != nil {
 			return humanizeError(err)
 		}
-
 		fmt.Printf("Artist alias saved: %q -> %q\n", artistAliasFrom, artistAliasTo)
 		return nil
 	},
@@ -118,21 +113,18 @@ var aliasArtistRemoveCmd = &cobra.Command{
 	Short:   "Remove an artist alias rule by its index number from 'alias artist list'",
 	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		idx, err := strconv.Atoi(args[0])
+		idx, err := parseAliasIndex(args[0])
 		if err != nil {
-			return fmt.Errorf("index must be a valid integer: %w", err)
+			return err
 		}
-
 		aliasSvc, err := app.AliasService()
 		if err != nil {
 			return humanizeError(err)
 		}
-
 		removed, err := aliasSvc.RemoveArtistAlias(idx)
 		if err != nil {
 			return humanizeError(err)
 		}
-
 		fmt.Printf("Artist alias removed: %q -> %q\n", removed.From, removed.To)
 		return nil
 	},
@@ -157,12 +149,10 @@ var aliasTrackListCmd = &cobra.Command{
 
 		aliases := aliasSvc.ListTrackAliases()
 		fmt.Printf("Config file: %s\n\n", aliasSvc.ConfigPath())
-
 		if len(aliases) == 0 {
 			fmt.Println("No track alias rules registered yet.")
 			return nil
 		}
-
 		printTrackAliasSection(aliases, aliasListLimit, aliasListReverse)
 		return nil
 	},
@@ -208,33 +198,36 @@ func runTrackAliasAdd(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return humanizeError(err)
 	}
-
 	if err := aliasSvc.AddTrackAlias(trackAliasArtist, trackAliasFrom, trackAliasTo); err != nil {
 		return humanizeError(err)
 	}
-
 	fmt.Printf("Track alias saved: [%s] %q -> %q\n", trackAliasArtist, trackAliasFrom, trackAliasTo)
 	return nil
 }
 
 func runTrackAliasRemove(cmd *cobra.Command, args []string) error {
-	idx, err := strconv.Atoi(args[0])
+	idx, err := parseAliasIndex(args[0])
 	if err != nil {
-		return fmt.Errorf("index must be a valid integer: %w", err)
+		return err
 	}
-
 	aliasSvc, err := app.AliasService()
 	if err != nil {
 		return humanizeError(err)
 	}
-
 	removed, err := aliasSvc.RemoveTrackAlias(idx)
 	if err != nil {
 		return humanizeError(err)
 	}
-
 	fmt.Printf("Track alias removed: [%s] %q -> %q\n", removed.Artist, removed.From, removed.To)
 	return nil
+}
+
+func parseAliasIndex(raw string) (int, error) {
+	idx, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("index must be a valid integer: %w", err)
+	}
+	return idx, nil
 }
 
 func aliasSectionHeader(title string, shown, total int) string {
@@ -258,17 +251,26 @@ func selectSliceIndices(total, limit int, reverse bool) []int {
 		}
 	}
 	if limit > 0 && limit < len(indices) {
-		indices = indices[:limit]
+		return indices[:limit]
 	}
 	return indices
 }
 
 func padVisualRight(s string, targetWidth int) string {
-	w := runewidth.StringWidth(s)
-	if w >= targetWidth {
-		return s
+	if w := runewidth.StringWidth(s); w < targetWidth {
+		return s + strings.Repeat(" ", targetWidth-w)
 	}
-	return s + strings.Repeat(" ", targetWidth-w)
+	return s
+}
+
+func maxVisualWidth(indices []int, textFn func(int) string) int {
+	maxW := 0
+	for _, idx := range indices {
+		if w := runewidth.StringWidth(textFn(idx)); w > maxW {
+			maxW = w
+		}
+	}
+	return maxW
 }
 
 func printArtistAliasSection(aliases []model.ArtistAlias, limit int, reverse bool) {
@@ -276,18 +278,11 @@ func printArtistAliasSection(aliases []model.ArtistAlias, limit int, reverse boo
 	fmt.Printf("%s\n\n", aliasSectionHeader("Artist Aliases", len(indices), len(aliases)))
 
 	numWidth := len(strconv.Itoa(len(aliases)))
-	maxFromWidth := 0
-	for _, idx := range indices {
-		quotedFrom := fmt.Sprintf("%q", aliases[idx].From)
-		if w := runewidth.StringWidth(quotedFrom); w > maxFromWidth {
-			maxFromWidth = w
-		}
-	}
+	fromWidth := maxVisualWidth(indices, func(i int) string { return fmt.Sprintf("%q", aliases[i].From) })
 
 	for _, idx := range indices {
 		a := aliases[idx]
-		quotedFrom := padVisualRight(fmt.Sprintf("%q", a.From), maxFromWidth)
-		fmt.Printf("  %*d. %s  ->  %q\n", numWidth, idx+1, quotedFrom, a.To)
+		fmt.Printf("  %*d. %s  ->  %q\n", numWidth, idx+1, padVisualRight(fmt.Sprintf("%q", a.From), fromWidth), a.To)
 	}
 }
 
@@ -296,23 +291,13 @@ func printTrackAliasSection(aliases []model.TrackAlias, limit int, reverse bool)
 	fmt.Printf("%s\n\n", aliasSectionHeader("Track Aliases", len(indices), len(aliases)))
 
 	numWidth := len(strconv.Itoa(len(aliases)))
-	maxArtistWidth := 0
-	maxFromWidth := 0
-	for _, idx := range indices {
-		artistTag := fmt.Sprintf("[%s]", aliases[idx].Artist)
-		if w := runewidth.StringWidth(artistTag); w > maxArtistWidth {
-			maxArtistWidth = w
-		}
-		quotedFrom := fmt.Sprintf("%q", aliases[idx].From)
-		if w := runewidth.StringWidth(quotedFrom); w > maxFromWidth {
-			maxFromWidth = w
-		}
-	}
+	artistWidth := maxVisualWidth(indices, func(i int) string { return fmt.Sprintf("[%s]", aliases[i].Artist) })
+	fromWidth := maxVisualWidth(indices, func(i int) string { return fmt.Sprintf("%q", aliases[i].From) })
 
 	for _, idx := range indices {
 		a := aliases[idx]
-		artistTag := padVisualRight(fmt.Sprintf("[%s]", a.Artist), maxArtistWidth)
-		quotedFrom := padVisualRight(fmt.Sprintf("%q", a.From), maxFromWidth)
+		artistTag := padVisualRight(fmt.Sprintf("[%s]", a.Artist), artistWidth)
+		quotedFrom := padVisualRight(fmt.Sprintf("%q", a.From), fromWidth)
 		fmt.Printf("  %*d. %s %s  ->  %q\n", numWidth, idx+1, artistTag, quotedFrom, a.To)
 	}
 }
@@ -321,7 +306,6 @@ func bindTrackAddFlags(c *cobra.Command) {
 	c.Flags().StringVarP(&trackAliasArtist, "artist", "a", "", "Artist name (required)")
 	c.Flags().StringVar(&trackAliasFrom, "from", "", "Variant/legacy track title to merge (required)")
 	c.Flags().StringVar(&trackAliasTo, "to", "", "Target canonical track title (required)")
-
 	_ = c.MarkFlagRequired("artist")
 	_ = c.MarkFlagRequired("from")
 	_ = c.MarkFlagRequired("to")
@@ -333,29 +317,19 @@ func init() {
 	aliasCmd.PersistentFlags().IntVarP(&aliasListLimit, "limit", "n", 0, "Maximum number of rules to display (0 = all)")
 	aliasCmd.PersistentFlags().BoolVarP(&aliasListReverse, "reverse", "r", false, "Display rules in reverse order (newest first)")
 
-	// Top-level combined list
 	aliasCmd.AddCommand(aliasListCmd)
 
-	// Artist subcommand group
 	aliasCmd.AddCommand(aliasArtistCmd)
-	aliasArtistCmd.AddCommand(aliasArtistListCmd)
-	aliasArtistCmd.AddCommand(aliasArtistAddCmd)
-	aliasArtistCmd.AddCommand(aliasArtistRemoveCmd)
-
+	aliasArtistCmd.AddCommand(aliasArtistListCmd, aliasArtistAddCmd, aliasArtistRemoveCmd)
 	aliasArtistAddCmd.Flags().StringVar(&artistAliasFrom, "from", "", "Variant/legacy artist name to merge (required)")
 	aliasArtistAddCmd.Flags().StringVar(&artistAliasTo, "to", "", "Target canonical artist name (required)")
 	_ = aliasArtistAddCmd.MarkFlagRequired("from")
 	_ = aliasArtistAddCmd.MarkFlagRequired("to")
 
-	// Track subcommand group
 	aliasCmd.AddCommand(aliasTrackCmd)
-	aliasTrackCmd.AddCommand(aliasTrackListCmd)
-	aliasTrackCmd.AddCommand(aliasTrackAddCmd)
-	aliasTrackCmd.AddCommand(aliasTrackRemoveCmd)
+	aliasTrackCmd.AddCommand(aliasTrackListCmd, aliasTrackAddCmd, aliasTrackRemoveCmd)
 	bindTrackAddFlags(aliasTrackAddCmd)
 
-	// Legacy hidden commands
-	aliasCmd.AddCommand(legacyAliasAddCmd)
-	aliasCmd.AddCommand(legacyAliasRemoveCmd)
+	aliasCmd.AddCommand(legacyAliasAddCmd, legacyAliasRemoveCmd)
 	bindTrackAddFlags(legacyAliasAddCmd)
 }

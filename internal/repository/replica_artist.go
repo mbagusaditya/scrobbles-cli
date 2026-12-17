@@ -1,4 +1,4 @@
-package replica
+package repository
 
 import (
 	"context"
@@ -9,7 +9,7 @@ import (
 )
 
 // ListArtistsByIDs hanya mengambil baris artists yang ID-nya ada dalam daftar ids.
-func (r *Repository) ListArtistsByIDs(ctx context.Context, ids []string) ([]model.ReplicaArtist, error) {
+func (r ReplicaRepository) ListArtistsByIDs(ctx context.Context, ids []string) ([]model.ReplicaArtist, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -50,7 +50,7 @@ func (r *Repository) ListArtistsByIDs(ctx context.Context, ids []string) ([]mode
 }
 
 // GetArtistNameMapByNames memuat peta nama artis -> ID khusus untuk daftar nama yang diberikan.
-func (r *Repository) GetArtistNameMapByNames(ctx context.Context, names []string) (map[string]string, error) {
+func (r ReplicaRepository) GetArtistNameMapByNames(ctx context.Context, names []string) (map[string]string, error) {
 	result := make(map[string]string, len(names))
 	if len(names) == 0 {
 		return result, nil
@@ -89,7 +89,7 @@ func (r *Repository) GetArtistNameMapByNames(ctx context.Context, names []string
 
 // UpsertArtistsBatch menyisipkan artis baru dan memperkaya metadata kosong (mbid/image_url)
 // dalam satu transaksi database.
-func (r *Repository) UpsertArtistsBatch(ctx context.Context, batch []model.ReplicaArtist) error {
+func (r ReplicaRepository) UpsertArtistsBatch(ctx context.Context, batch []model.ReplicaArtist) error {
 	if len(batch) == 0 {
 		return nil
 	}

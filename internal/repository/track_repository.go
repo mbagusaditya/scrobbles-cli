@@ -70,7 +70,10 @@ func (r *sqlTrackRepository) FetchKnownDurations(ctx context.Context) (map[strin
 	for rows.Next() {
 		var artist, title string
 		var durationMs int64
-		if err := rows.Scan(&artist, &title, &durationMs); err == nil && durationMs > 0 {
+		if err := rows.Scan(&artist, &title, &durationMs); err != nil {
+			return nil, fmt.Errorf("failed to scan known track duration row: %w", err)
+		}
+		if durationMs > 0 {
 			key := strings.ToLower(strings.TrimSpace(artist)) + "\x00" + strings.ToLower(strings.TrimSpace(title))
 			known[key] = durationMs
 		}

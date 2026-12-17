@@ -88,8 +88,8 @@ func buildInClause(column string, values []string) (string, []any) {
 	return fmt.Sprintf("%s COLLATE NOCASE IN (%s)", column, strings.Join(placeholders, ", ")), args
 }
 
-// queryEntityStats executes a single conditional aggregation query (CASE WHEN) to compute
-// total library scrobbles and entity metrics in one database round-trip.
+// queryEntityStats evaluates matchExpr once per row in a subquery, computing
+// total library scrobbles and entity metrics in a single database round-trip.
 func (r *sqlInfoRepository) queryEntityStats(ctx context.Context, matchExpr string, matchArgs []any, from, to time.Time) (*EntityPlayStats, error) {
 	var timeConds []string
 	var timeArgs []any
@@ -111,16 +111,19 @@ func (r *sqlInfoRepository) queryEntityStats(ctx context.Context, matchExpr stri
 	query := fmt.Sprintf(`
 		SELECT
 			COUNT(*) AS total_lib,
-			COALESCE(SUM(CASE WHEN %s THEN 1 ELSE 0 END), 0) AS user_plays,
-			MIN(CASE WHEN %s THEN played_at END) AS min_played,
-			MAX(CASE WHEN %s THEN played_at END) AS max_played
-		FROM scrobble_logs
-		%s
-	`, matchExpr, matchExpr, matchExpr, whereClause)
+			COALESCE(SUM(is_match), 0) AS user_plays,
+			MIN(CASE WHEN is_match = 1 THEN played_at END) AS min_played,
+			MAX(CASE WHEN is_match = 1 THEN played_at END) AS max_played
+		FROM (
+			SELECT
+				played_at,
+				CASE WHEN %s THEN 1 ELSE 0 END AS is_match
+			FROM scrobble_logs
+			%s
+		)
+	`, matchExpr, whereClause)
 
-	args := make([]any, 0, len(matchArgs)*3+len(timeArgs))
-	args = append(args, matchArgs...)
-	args = append(args, matchArgs...)
+	args := make([]any, 0, len(matchArgs)+len(timeArgs))
 	args = append(args, matchArgs...)
 	args = append(args, timeArgs...)
 

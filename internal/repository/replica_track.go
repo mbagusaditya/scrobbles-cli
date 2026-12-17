@@ -1,4 +1,4 @@
-package replica
+package repository
 
 import (
 	"context"
@@ -9,7 +9,7 @@ import (
 )
 
 // ListTracksByIDs hanya mengambil baris tracks yang ID-nya ada dalam daftar ids.
-func (r *Repository) ListTracksByIDs(ctx context.Context, ids []string) ([]model.ReplicaTrack, error) {
+func (r *ReplicaRepository) ListTracksByIDs(ctx context.Context, ids []string) ([]model.ReplicaTrack, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -54,7 +54,7 @@ func (r *Repository) ListTracksByIDs(ctx context.Context, ids []string) ([]model
 
 // GetTrackNaturalMapByArtists memuat peta (ArtistID, Title, Album) -> TrackID
 // khusus untuk daftar target artistIDs yang terlibat dalam batch sinkronisasi.
-func (r *Repository) GetTrackNaturalMapByArtists(ctx context.Context, artistIDs []string) (map[model.TrackNaturalKey]string, error) {
+func (r *ReplicaRepository) GetTrackNaturalMapByArtists(ctx context.Context, artistIDs []string) (map[model.TrackNaturalKey]string, error) {
 	result := make(map[model.TrackNaturalKey]string)
 	if len(artistIDs) == 0 {
 		return result, nil
@@ -97,7 +97,7 @@ func (r *Repository) GetTrackNaturalMapByArtists(ctx context.Context, artistIDs 
 
 // UpsertTracksBatch menyisipkan track baru dan memperkaya duration_ms/cover_url yang masih kosong
 // dalam satu transaksi database.
-func (r *Repository) UpsertTracksBatch(ctx context.Context, toInsert []model.ReplicaTrack, toEnrich []model.ReplicaTrack) error {
+func (r *ReplicaRepository) UpsertTracksBatch(ctx context.Context, toInsert []model.ReplicaTrack, toEnrich []model.ReplicaTrack) error {
 	if len(toInsert) == 0 && len(toEnrich) == 0 {
 		return nil
 	}

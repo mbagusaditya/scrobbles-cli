@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/period"
 )
 
 var (
@@ -90,7 +91,7 @@ func runTop(cmd *cobra.Command, targetType string) error {
 	ctx := cmd.Context()
 	limit := normalizeLimit(topLimit, 10, 100)
 
-	fromTime, toTime, periodLabel, err := parsePeriodRange(PeriodOptions{
+	fromTime, toTime, periodLabel, err := period.ParseRange(period.Options{
 		Date:      topDate,
 		From:      topFrom,
 		To:        topTo,

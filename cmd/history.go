@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mbagusaditya/scrobbles-cli/internal/period"
 	"github.com/mbagusaditya/scrobbles-cli/internal/service"
 )
 
@@ -65,7 +66,7 @@ func runHistory(cmd *cobra.Command, args []string) error {
 
 	limit, page := normalizePagination(historyLimit, historyPage, 50, 200)
 
-	fromTime, toTime, _, err := parsePeriodRange(PeriodOptions{
+	fromTime, toTime, _, err := period.ParseRange(period.Options{
 		Date:      historyDate,
 		From:      historyFrom,
 		To:        historyTo,

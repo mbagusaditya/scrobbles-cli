@@ -78,7 +78,7 @@ func printActiveConfig(path, source, lbUser, lbToken, tealID, tealPDS, rockID, r
 	if source == provider.SourceLastFM {
 		fmt.Print(" (Pro Only for recent tracks)")
 	}
-	fmt.Println("\n")
+	fmt.Print("\n\n")
 
 	fmt.Println("[ListenBrainz]")
 	fmt.Printf("  listenbrainz.username : %s\n", valueOrUnset(lbUser))
