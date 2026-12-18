@@ -48,6 +48,8 @@ func (r *sqlResolverRepository) FetchUnlinkedBatch(ctx context.Context, limit in
 		SELECT DISTINCT raw_artist, raw_title, COALESCE(raw_album, '')
 		FROM scrobble_logs
 		WHERE track_id IS NULL
+		  AND raw_artist IS NOT NULL
+		  AND raw_title IS NOT NULL
 		LIMIT ?
 	`
 	rows, err := r.db.QueryContext(ctx, query, limit)
@@ -112,8 +114,12 @@ func (r *sqlResolverRepository) LinkUnresolvedBatch(ctx context.Context, items [
 	}
 	defer insertTrackStmt.Close()
 
+	// raw_title dan raw_artist dikosongkan (NULL) karena WHERE memastikan nilainya identik dengan master.
 	updateLogStmt, err := tx.PrepareContext(ctx, `
-		UPDATE scrobble_logs SET track_id = ?
+		UPDATE scrobble_logs
+		SET track_id = ?,
+		    raw_title = NULL,
+		    raw_artist = NULL
 		WHERE raw_artist = ? AND raw_title = ?
 		  AND (raw_album = ? OR (raw_album IS NULL AND ? = ''))
 		  AND track_id IS NULL
@@ -153,7 +159,7 @@ func (r *sqlResolverRepository) LinkUnresolvedBatch(ctx context.Context, items [
 			res.NewTracks++
 		}
 
-		// 5. Tautkan track_id pada scrobble_logs
+		// 5. Tautkan track_id pada scrobble_logs (NULL-when-identical)
 		upd, err := updateLogStmt.ExecContext(ctx, trackID, it.RawArtist, it.RawTitle, it.RawAlbum, it.RawAlbum)
 		if err != nil {
 			return res, fmt.Errorf("gagal update track_id di scrobble_logs: %w", err)

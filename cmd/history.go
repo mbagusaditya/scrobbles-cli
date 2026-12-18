@@ -7,6 +7,7 @@ import (
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/period"
 	"github.com/mbagusaditya/scrobbles-cli/internal/service"
+	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 )
 
 var (
@@ -102,27 +103,52 @@ func runHistory(cmd *cobra.Command, args []string) error {
 	}
 
 	if len(scrobbles) == 0 {
-		fmt.Println("No scrobble history found matching these criteria.")
+		fmt.Println(ui.Empty("No scrobble history found matching these criteria."))
 		return nil
 	}
 
 	if historyReverse {
-		fmt.Println("=== Scrobble History (Oldest First) ===")
+		fmt.Println(ui.Header("Scrobble History (Oldest First)"))
 	} else {
-		fmt.Println("=== Scrobble History ===")
+		fmt.Println(ui.Header("Scrobble History"))
 	}
 
+	hasAlbum := false
 	for _, sc := range scrobbles {
-		playedAtStr := sc.PlayedAt.Format("2006-01-02 15:04:05")
-
-		albumInfo := ""
 		if sc.RawAlbum.Valid && sc.RawAlbum.String != "" {
-			albumInfo = fmt.Sprintf(" (%s)", sc.RawAlbum.String)
+			hasAlbum = true
+			break
 		}
-
-		fmt.Printf("[%s] %s - %s%s\n", playedAtStr, sc.RawArtist, sc.RawTitle, albumInfo)
 	}
 
-	fmt.Printf("\nShowing %d results (Page %d)\n", len(scrobbles), page)
+	var tbl *ui.Table
+	if hasAlbum {
+		tbl = ui.NewTable(
+			ui.Column{Header: "Played At", Align: ui.AlignLeft},
+			ui.Column{Header: "Artist", Align: ui.AlignLeft, MaxW: 24},
+			ui.Column{Header: "Track", Align: ui.AlignLeft, MaxW: 36},
+			ui.Column{Header: "Album", Align: ui.AlignLeft, MaxW: 26},
+		)
+		for _, sc := range scrobbles {
+			album := ""
+			if sc.RawAlbum.Valid {
+				album = sc.RawAlbum.String
+			}
+			tbl.AddRow(sc.PlayedAt.Format("2006-01-02 15:04:05"), sc.RawArtist, sc.RawTitle, album)
+		}
+	} else {
+		tbl = ui.NewTable(
+			ui.Column{Header: "Played At", Align: ui.AlignLeft},
+			ui.Column{Header: "Artist", Align: ui.AlignLeft, MaxW: 26},
+			ui.Column{Header: "Track", Align: ui.AlignLeft, MaxW: 44},
+		)
+		for _, sc := range scrobbles {
+			tbl.AddRow(sc.PlayedAt.Format("2006-01-02 15:04:05"), sc.RawArtist, sc.RawTitle)
+		}
+	}
+
+	fmt.Println(tbl.String())
+	fmt.Println()
+	fmt.Println(ui.Muted.Render(fmt.Sprintf("Showing %d results (Page %d)", len(scrobbles), page)))
 	return nil
 }

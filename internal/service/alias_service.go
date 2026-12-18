@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -34,12 +35,17 @@ func NewAliasService(repo repository.AliasRepository) (*AliasService, error) {
 	return svc, nil
 }
 
+// ConfigPath returns the storage descriptor for the active alias store.
 func (s *AliasService) ConfigPath() string {
-	return s.repo.Location()
+	return "sqlite"
 }
 
 func (s *AliasService) Reload() error {
-	cfg, err := s.repo.Load()
+	return s.ReloadContext(context.Background())
+}
+
+func (s *AliasService) ReloadContext(ctx context.Context) error {
+	cfg, err := s.repo.Load(ctx)
 	if err != nil {
 		return err
 	}
@@ -55,14 +61,6 @@ func (s *AliasService) Reload() error {
 func (s *AliasService) rebuildIndexes() {
 	s.artistIndex = newArtistAliasIndex(s.cfg.Artists)
 	s.trackIndex = newTrackAliasIndex(s.cfg.Tracks, s.artistIndex)
-}
-
-func (s *AliasService) persist() error {
-	if err := s.repo.Save(s.cfg); err != nil {
-		return err
-	}
-	s.rebuildIndexes()
-	return nil
 }
 
 // ResolveArtistName returns the canonical artist name for a raw artist string.
@@ -149,6 +147,118 @@ func (s *AliasService) ExpandTrackTitles(artist, title string) (canonical string
 	return canonical, variants
 }
 
+// --- Import / Export ---
+
+// ImportFromJSON loads alias rules from jsonRepo, validates them against self-aliases
+// and circular chains, inserts new rules into SQLite idempotently, and reloads in-memory indexes.
+func (s *AliasService) ImportFromJSON(ctx context.Context, jsonRepo repository.JSONAliasRepository) (model.AliasImportResult, error) {
+	if jsonRepo == nil {
+		return model.AliasImportResult{}, fmt.Errorf("JSON alias repository cannot be nil")
+	}
+
+	incoming, err := jsonRepo.Load()
+	if err != nil {
+		return model.AliasImportResult{}, fmt.Errorf("load aliases JSON: %w", err)
+	}
+	if incoming == nil {
+		return model.AliasImportResult{}, nil
+	}
+
+	filtered := &model.AliasConfig{}
+	var preSkippedArtists, preSkippedTracks int
+
+	workingArtists := make([]model.ArtistAlias, 0, len(s.cfg.Artists)+len(incoming.Artists))
+	workingArtists = append(workingArtists, s.cfg.Artists...)
+	workingArtistIdx := newArtistAliasIndex(workingArtists)
+
+	for _, rule := range incoming.Artists {
+		from := strings.TrimSpace(rule.From)
+		to := strings.TrimSpace(rule.To)
+		if from == "" || to == "" || strings.EqualFold(from, to) {
+			preSkippedArtists++
+			continue
+		}
+		if strings.EqualFold(workingArtistIdx.resolve(to), from) {
+			preSkippedArtists++
+			continue
+		}
+
+		cleanRule := model.ArtistAlias{
+			From:   from,
+			To:     to,
+			Source: model.AliasSourceImport,
+		}
+		filtered.Artists = append(filtered.Artists, cleanRule)
+		workingArtists = append(workingArtists, cleanRule)
+		workingArtistIdx = newArtistAliasIndex(workingArtists)
+	}
+
+	workingTracks := make([]model.TrackAlias, 0, len(s.cfg.Tracks)+len(incoming.Tracks))
+	workingTracks = append(workingTracks, s.cfg.Tracks...)
+	workingTrackIdx := newTrackAliasIndex(workingTracks, workingArtistIdx)
+
+	for _, rule := range incoming.Tracks {
+		artist := strings.TrimSpace(rule.Artist)
+		from := strings.TrimSpace(rule.From)
+		to := strings.TrimSpace(rule.To)
+		if artist == "" || from == "" || to == "" || strings.EqualFold(from, to) {
+			preSkippedTracks++
+			continue
+		}
+
+		canonicalArtist := workingArtistIdx.resolve(artist)
+		if strings.EqualFold(workingTrackIdx.resolve(canonicalArtist, to), from) {
+			preSkippedTracks++
+			continue
+		}
+
+		cleanRule := model.TrackAlias{
+			Artist: canonicalArtist,
+			From:   from,
+			To:     to,
+			Source: model.AliasSourceImport,
+		}
+		filtered.Tracks = append(filtered.Tracks, cleanRule)
+		workingTracks = append(workingTracks, cleanRule)
+		workingTrackIdx = newTrackAliasIndex(workingTracks, workingArtistIdx)
+	}
+
+	stats, err := s.repo.ImportBatch(ctx, filtered, model.AliasSourceImport)
+	if err != nil {
+		return stats, err
+	}
+
+	stats.ArtistsSkipped += preSkippedArtists
+	stats.TracksSkipped += preSkippedTracks
+
+	if err := s.ReloadContext(ctx); err != nil {
+		return stats, err
+	}
+
+	return stats, nil
+}
+
+// ExportToJSON writes the current SQLite alias rules deterministically to jsonRepo.
+func (s *AliasService) ExportToJSON(ctx context.Context, jsonRepo repository.JSONAliasRepository) error {
+	if jsonRepo == nil {
+		return fmt.Errorf("JSON alias repository cannot be nil")
+	}
+
+	cfg, err := s.repo.Load(ctx)
+	if err != nil {
+		return fmt.Errorf("load aliases from database: %w", err)
+	}
+	if cfg == nil {
+		cfg = &model.AliasConfig{}
+	}
+
+	if err := jsonRepo.Save(cfg); err != nil {
+		return fmt.Errorf("save aliases JSON: %w", err)
+	}
+
+	return nil
+}
+
 // --- Artist Alias CRUD ---
 
 func (s *AliasService) ListArtistAliases() []model.ArtistAlias {
@@ -168,8 +278,16 @@ func (s *AliasService) AddArtistAlias(fromArtist, toArtist string) error {
 		return err
 	}
 
-	s.upsertArtistRule(fromArtist, toArtist)
-	return s.persist()
+	rule := model.ArtistAlias{
+		From:   fromArtist,
+		To:     toArtist,
+		Source: model.AliasSourceManual,
+	}
+	if err := s.repo.UpsertArtistAlias(context.Background(), rule); err != nil {
+		return err
+	}
+
+	return s.Reload()
 }
 
 func (s *AliasService) RemoveArtistAlias(index int) (*model.ArtistAlias, error) {
@@ -182,9 +300,15 @@ func (s *AliasService) RemoveArtistAlias(index int) (*model.ArtistAlias, error) 
 	}
 
 	removed := s.cfg.Artists[index-1]
-	s.cfg.Artists = append(s.cfg.Artists[:index-1], s.cfg.Artists[index:]...)
+	deleted, err := s.repo.DeleteArtistAlias(context.Background(), removed.From)
+	if err != nil {
+		return nil, err
+	}
+	if !deleted {
+		return nil, fmt.Errorf("artist alias %q was not found in database", removed.From)
+	}
 
-	if err := s.persist(); err != nil {
+	if err := s.Reload(); err != nil {
 		return nil, err
 	}
 	return &removed, nil
@@ -207,21 +331,6 @@ func (s *AliasService) validateArtistRule(fromArtist, toArtist string) error {
 	return nil
 }
 
-func (s *AliasService) upsertArtistRule(fromArtist, toArtist string) {
-	for i, existing := range s.cfg.Artists {
-		if strings.EqualFold(strings.TrimSpace(existing.From), fromArtist) {
-			s.cfg.Artists[i].From = fromArtist
-			s.cfg.Artists[i].To = toArtist
-			return
-		}
-	}
-
-	s.cfg.Artists = append(s.cfg.Artists, model.ArtistAlias{
-		From: fromArtist,
-		To:   toArtist,
-	})
-}
-
 // --- Track Alias CRUD ---
 
 func (s *AliasService) ListTrackAliases() []model.TrackAlias {
@@ -242,8 +351,18 @@ func (s *AliasService) AddTrackAlias(artist, fromTitle, toTitle string) error {
 		return err
 	}
 
-	s.upsertTrackRule(artist, fromTitle, toTitle)
-	return s.persist()
+	canonicalArtist := s.artistIndex.resolve(artist)
+	rule := model.TrackAlias{
+		Artist: canonicalArtist,
+		From:   fromTitle,
+		To:     toTitle,
+		Source: model.AliasSourceManual,
+	}
+	if err := s.repo.UpsertTrackAlias(context.Background(), rule); err != nil {
+		return err
+	}
+
+	return s.Reload()
 }
 
 func (s *AliasService) RemoveTrackAlias(index int) (*model.TrackAlias, error) {
@@ -256,9 +375,15 @@ func (s *AliasService) RemoveTrackAlias(index int) (*model.TrackAlias, error) {
 	}
 
 	removed := s.cfg.Tracks[index-1]
-	s.cfg.Tracks = append(s.cfg.Tracks[:index-1], s.cfg.Tracks[index:]...)
+	deleted, err := s.repo.DeleteTrackAlias(context.Background(), removed.Artist, removed.From)
+	if err != nil {
+		return nil, err
+	}
+	if !deleted {
+		return nil, fmt.Errorf("track alias %q (%q) was not found in database", removed.Artist, removed.From)
+	}
 
-	if err := s.persist(); err != nil {
+	if err := s.Reload(); err != nil {
 		return nil, err
 	}
 	return &removed, nil
@@ -280,23 +405,4 @@ func (s *AliasService) validateTrackRule(artist, fromTitle, toTitle string) erro
 	}
 
 	return nil
-}
-
-func (s *AliasService) upsertTrackRule(artist, fromTitle, toTitle string) {
-	canonicalArtist := s.artistIndex.resolve(artist)
-	for i, existing := range s.cfg.Tracks {
-		if strings.EqualFold(s.artistIndex.resolve(existing.Artist), canonicalArtist) &&
-			strings.EqualFold(strings.TrimSpace(existing.From), fromTitle) {
-			s.cfg.Tracks[i].Artist = canonicalArtist
-			s.cfg.Tracks[i].From = fromTitle
-			s.cfg.Tracks[i].To = toTitle
-			return
-		}
-	}
-
-	s.cfg.Tracks = append(s.cfg.Tracks, model.TrackAlias{
-		Artist: canonicalArtist,
-		From:   fromTitle,
-		To:     toTitle,
-	})
 }

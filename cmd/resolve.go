@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 )
 
 var (
@@ -38,12 +39,19 @@ func runResolve(cmd *cobra.Command, args []string) error {
 		return humanizeError(err)
 	}
 
-	fmt.Println("Scanning for unlinked scrobble logs...")
+	fmt.Println(ui.Header("Resolve Scrobble Logs"))
+	fmt.Println(ui.Muted.Render("Scanning for unlinked scrobble logs..."))
 
 	batchIndex := 1
 	onProgress := func(p model.ResolveProgress) {
-		fmt.Printf("[Batch %d] Linked %d logs (New Artists: +%d, New Tracks: +%d) | Remaining: %d\n",
-			batchIndex, p.UpdatedLogs, p.NewArtists, p.NewTracks, p.Remaining)
+		fmt.Printf("  %s Linked %s logs (Artists: %s, Tracks: %s)  %s  Remaining: %s\n",
+			ui.BadgeTag(fmt.Sprintf("Batch %d", batchIndex)),
+			ui.Value.Render(formatNumber(p.UpdatedLogs)),
+			ui.Success.Render(fmt.Sprintf("+%d", p.NewArtists)),
+			ui.Success.Render(fmt.Sprintf("+%d", p.NewTracks)),
+			ui.Muted.Render("|"),
+			ui.Muted.Render(formatNumber(p.Remaining)),
+		)
 		batchIndex++
 	}
 
@@ -52,23 +60,40 @@ func runResolve(cmd *cobra.Command, args []string) error {
 		return humanizeError(err)
 	}
 
+	fmt.Println()
 	if res.TotalUpdatedLogs == 0 {
-		fmt.Println("All scrobbles are already linked to master artists and tracks.")
+		fmt.Println(ui.Empty("All scrobbles are already linked to master artists and tracks."))
 	} else {
-		fmt.Println("\nResolution completed successfully!")
-		fmt.Printf("Total Logs Linked   : %s\n", formatNumber(res.TotalUpdatedLogs))
-		fmt.Printf("Total New Artists   : %s\n", formatNumber(res.TotalNewArtists))
-		fmt.Printf("Total New Tracks    : %s\n", formatNumber(res.TotalNewTracks))
+		fmt.Println(ui.Success.Render("Resolution completed successfully!"))
+		fmt.Println(ui.KeyValues([]ui.KV{
+			{Label: "Total Logs Linked", Value: formatNumber(res.TotalUpdatedLogs), Highlight: true},
+			{Label: "Total New Artists", Value: formatNumber(res.TotalNewArtists)},
+			{Label: "Total New Tracks", Value: formatNumber(res.TotalNewTracks)},
+		}))
 	}
 
 	if resolveDurations {
-		fmt.Println("\nFetching missing track durations from metadata catalog...")
+		fmt.Println()
+		fmt.Println(ui.SectionHeading("Track Durations"))
 		onDurProgress := func(p model.DurationProgress) {
+			prefix := ui.Muted.Render(fmt.Sprintf("[%d/%d]", p.Current, p.Total))
 			if p.Found {
 				sec := p.DurationMs / 1000
-				fmt.Printf("[%d/%d] ✓ %s - %s (%d:%02d)\n", p.Current, p.Total, p.Artist, p.Title, sec/60, sec%60)
+				fmt.Printf("  %s %s %s - %s %s\n",
+					prefix,
+					ui.Success.Render("✓"),
+					ui.Value.Render(p.Artist),
+					ui.Value.Render(p.Title),
+					ui.Muted.Render(fmt.Sprintf("(%d:%02d)", sec/60, sec%60)),
+				)
 			} else {
-				fmt.Printf("[%d/%d] - %s - %s (duration unavailable)\n", p.Current, p.Total, p.Artist, p.Title)
+				fmt.Printf("  %s %s %s - %s %s\n",
+					prefix,
+					ui.Muted.Render("-"),
+					ui.Muted.Render(p.Artist),
+					ui.Muted.Render(p.Title),
+					ui.Warning.Render("(duration unavailable)"),
+				)
 			}
 		}
 
@@ -77,12 +102,15 @@ func runResolve(cmd *cobra.Command, args []string) error {
 			return humanizeError(err)
 		}
 
+		fmt.Println()
 		if durRes.Processed == 0 {
-			fmt.Println("All tracks in the database already have duration metadata.")
+			fmt.Println(ui.Empty("All tracks in the database already have duration metadata."))
 		} else {
-			fmt.Println("\nDuration sync completed!")
-			fmt.Printf("Durations Updated   : %s tracks\n", formatNumber(durRes.Updated))
-			fmt.Printf("Unavailable         : %s tracks (will use 3.5m fallback)\n", formatNumber(durRes.NotFound))
+			fmt.Println(ui.Success.Render("Duration sync completed!"))
+			fmt.Println(ui.KeyValues([]ui.KV{
+				{Label: "Durations Updated", Value: fmt.Sprintf("%s tracks", formatNumber(durRes.Updated)), Highlight: durRes.Updated > 0},
+				{Label: "Unavailable", Value: fmt.Sprintf("%s tracks (will use 3.5m fallback)", formatNumber(durRes.NotFound))},
+			}))
 		}
 	}
 

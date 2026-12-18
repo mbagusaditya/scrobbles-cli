@@ -2,10 +2,12 @@ package cmd
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
 	"github.com/mbagusaditya/scrobbles-cli/internal/service"
+	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -16,6 +18,7 @@ var (
 	milestoneMax     int64
 	milestoneLimit   int
 	milestoneReverse bool
+	milestoneNoPager bool
 
 	milestoneTopStep    int64
 	milestoneTopMin     int64
@@ -73,19 +76,24 @@ or ranks frequent milestone tracks/artists via 'milestone top'.`,
 				return err
 			}
 			if entry == nil {
-				fmt.Printf("Scrobble #%s has not been reached yet (current total: %s scrobbles).\n",
-					formatNumber(int(milestoneAt)), formatNumber(int(total)))
+				fmt.Println(ui.Empty(fmt.Sprintf("Scrobble #%s has not been reached yet (current total: %s scrobbles).",
+					formatNumber(int(milestoneAt)), formatNumber(int(total)))))
 				return nil
 			}
 
-			fmt.Printf("=== Scrobble Milestone #%s ===\n\n", formatNumber(int(entry.Number)))
-			fmt.Printf("Track         : %s\n", entry.Title)
-			fmt.Printf("Artist        : %s\n", entry.Artist)
-			if strings.TrimSpace(entry.Album) != "" {
-				fmt.Printf("Album         : %s\n", entry.Album)
+			fmt.Println(ui.Header(fmt.Sprintf("Scrobble Milestone #%s", formatNumber(int(entry.Number)))))
+			rows := []ui.KV{
+				{Label: "Track", Value: entry.Title, Highlight: true},
+				{Label: "Artist", Value: entry.Artist},
 			}
-			fmt.Printf("Played At     : %s\n", entry.PlayedAt.Format("2006-01-02 15:04:05"))
-			fmt.Printf("Total Library : %s scrobbles\n", formatNumber(int(total)))
+			if strings.TrimSpace(entry.Album) != "" {
+				rows = append(rows, ui.KV{Label: "Album", Value: entry.Album})
+			}
+			rows = append(rows,
+				ui.KV{Label: "Played At", Value: entry.PlayedAt.Format("2006-01-02 15:04:05")},
+				ui.KV{Label: "Total Library", Value: fmt.Sprintf("%s scrobbles", formatNumber(int(total)))},
+			)
+			fmt.Println(ui.KeyValues(rows))
 			return nil
 		}
 
@@ -108,61 +116,57 @@ or ranks frequent milestone tracks/artists via 'milestone top'.`,
 		if len(report.Entries) < report.TotalMatched {
 			headerMeta += fmt.Sprintf(" | Showing %d of %d", len(report.Entries), report.TotalMatched)
 		}
-		fmt.Printf("=== Scrobble Milestones (%s) ===\n\n", headerMeta)
+
+		titleLine := ui.Header(fmt.Sprintf("Scrobble Milestones (%s)", headerMeta))
 
 		if len(report.Entries) == 0 {
+			fmt.Println(titleLine)
 			if milestoneMin > 0 || milestoneMax > 0 {
-				fmt.Printf("No milestones found in range %s (step: %s, total library: %s scrobbles).\n",
+				fmt.Println(ui.Empty(fmt.Sprintf("No milestones found in range %s (step: %s, total library: %s scrobbles).",
 					formatMilestoneBoundsLabel(milestoneMin, milestoneMax),
 					formatNumber(int(report.Step)),
 					formatNumber(int(report.TotalScrobbles)),
-				)
+				)))
 			} else {
-				fmt.Printf("No milestones reached yet (minimum required: %s scrobbles).\n",
-					formatNumber(int(report.Step)))
+				fmt.Println(ui.Empty(fmt.Sprintf("No milestones reached yet (minimum required: %s scrobbles).",
+					formatNumber(int(report.Step)))))
 			}
 			return nil
 		}
 
-		milestones := make([]string, len(report.Entries))
-		tracks := make([]string, len(report.Entries))
-		for i, e := range report.Entries {
-			milestones[i] = "#" + formatNumber(int(e.Number))
-			tracks[i] = e.Title
-		}
-
-		milestoneColW := calcColumnWidth(milestones, len("MILESTONE"), 16)
-		playedAtColW := len("2006-01-02 15:04")
-		trackColW := calcColumnWidth(tracks, len("TRACK"), 44)
-
-		fmt.Printf("%s   %s   %s   %s\n",
-			padRight("MILESTONE", milestoneColW),
-			padRight("PLAYED AT", playedAtColW),
-			padRight("TRACK", trackColW),
-			"ARTIST",
+		tbl := ui.NewTable(
+			ui.Column{Header: "Milestone", Align: ui.AlignRight},
+			ui.Column{Header: "Played At", Align: ui.AlignLeft},
+			ui.Column{Header: "Track", Align: ui.AlignLeft, MaxW: 44},
+			ui.Column{Header: "Artist", Align: ui.AlignLeft, MaxW: 24},
 		)
-		fmt.Printf("%s   %s   %s   %s\n",
-			strings.Repeat("-", milestoneColW),
-			strings.Repeat("-", playedAtColW),
-			strings.Repeat("-", trackColW),
-			strings.Repeat("-", len("ARTIST")),
-		)
-
-		for i, e := range report.Entries {
-			fmt.Printf("%s   %s   %s   %s\n",
-				padRight(milestones[i], milestoneColW),
-				padRight(e.PlayedAt.Format("2006-01-02 15:04"), playedAtColW),
-				padRight(e.Title, trackColW),
+		for _, e := range report.Entries {
+			tbl.AddRow(
+				"#"+formatNumber(int(e.Number)),
+				e.PlayedAt.Format("2006-01-02 15:04"),
+				e.Title,
 				e.Artist,
 			)
 		}
 
+		tblHeader, tblBody := tbl.Split()
+		stickyHeader := titleLine + "\n" + tblHeader
+
 		nextMilestone := ((report.TotalScrobbles / report.Step) + 1) * report.Step
 		remaining := nextMilestone - report.TotalScrobbles
-		fmt.Printf("\nNext milestone: #%s (%s scrobbles remaining)\n",
-			formatNumber(int(nextMilestone)), formatNumber(int(remaining)))
+		footerHint := ui.Tip(fmt.Sprintf("Next milestone: #%s (%s scrobbles remaining)",
+			formatNumber(int(nextMilestone)), formatNumber(int(remaining))))
 
-		return nil
+		const pagerThreshold = 20
+		if len(report.Entries) <= pagerThreshold || milestoneNoPager {
+			fmt.Println(stickyHeader)
+			fmt.Println(tblBody)
+			fmt.Println()
+			fmt.Println(footerHint)
+			return nil
+		}
+
+		return ui.Page(stickyHeader, tblBody, footerHint, false)
 	},
 }
 
@@ -249,53 +253,72 @@ func runMilestoneTop(cmd *cobra.Command, targetType string) error {
 	}
 	headerMeta += fmt.Sprintf(" | Milestones Evaluated: %s", formatNumber(report.TotalMilestones))
 
-	fmt.Printf("=== %s Milestone %ss (%s) ===\n\n", prefix, targetType, headerMeta)
+	fmt.Println(ui.Header(fmt.Sprintf("%s Milestone %ss (%s)", prefix, targetType, headerMeta)))
 
 	if len(report.Entries) == 0 {
 		if milestoneTopMin > 0 || milestoneTopMax > 0 {
-			fmt.Printf("No milestones found in range %s (step: %s, total library: %s scrobbles).\n",
+			fmt.Println(ui.Empty(fmt.Sprintf("No milestones found in range %s (step: %s, total library: %s scrobbles).",
 				formatMilestoneBoundsLabel(milestoneTopMin, milestoneTopMax),
 				formatNumber(int(report.Step)),
 				formatNumber(int(report.TotalScrobbles)),
-			)
+			)))
 		} else {
-			fmt.Printf("No milestones reached yet (minimum required: %s scrobbles).\n",
-				formatNumber(int(report.Step)))
+			fmt.Println(ui.Empty(fmt.Sprintf("No milestones reached yet (minimum required: %s scrobbles).",
+				formatNumber(int(report.Step)))))
 		}
 		return nil
 	}
 
-	names := make([]string, len(report.Entries))
-	for i, item := range report.Entries {
-		names[i] = item.Name
-	}
-	colWidth := calcColumnWidth(names, 25, 42)
-
-	for i, item := range report.Entries {
-		paddedName := padRight(item.Name, colWidth)
-		pct := (float64(item.Count) / float64(report.TotalMilestones)) * 100
-		milestoneList := formatMilestoneNumbers(item.Milestones, 5)
-
+	hasDetail := false
+	for _, item := range report.Entries {
 		if item.Detail != "" {
-			fmt.Printf(" %2d.  %s  by %s  %3d× (%4.1f%%)  [%s]\n",
-				i+1,
-				paddedName,
-				padRight(item.Detail, 20),
-				item.Count,
-				pct,
-				milestoneList,
+			hasDetail = true
+			break
+		}
+	}
+
+	var tbl *ui.Table
+	if hasDetail {
+		tbl = ui.NewTable(
+			ui.Column{Header: "#", Align: ui.AlignRight},
+			ui.Column{Header: targetType, Align: ui.AlignLeft, MaxW: 40},
+			ui.Column{Header: "Artist", Align: ui.AlignLeft, MaxW: 20},
+			ui.Column{Header: "Hits", Align: ui.AlignRight},
+			ui.Column{Header: "Share", Align: ui.AlignRight},
+			ui.Column{Header: "Milestones", Align: ui.AlignLeft},
+		)
+		for i, item := range report.Entries {
+			pct := (float64(item.Count) / float64(report.TotalMilestones)) * 100
+			tbl.AddRow(
+				strconv.Itoa(i+1),
+				item.Name,
+				item.Detail,
+				fmt.Sprintf("%d×", item.Count),
+				fmt.Sprintf("%.1f%%", pct),
+				formatMilestoneNumbers(item.Milestones, 5),
 			)
-		} else {
-			fmt.Printf(" %2d.  %s  %3d× (%4.1f%%)  [%s]\n",
-				i+1,
-				paddedName,
-				item.Count,
-				pct,
-				milestoneList,
+		}
+	} else {
+		tbl = ui.NewTable(
+			ui.Column{Header: "#", Align: ui.AlignRight},
+			ui.Column{Header: targetType, Align: ui.AlignLeft, MaxW: 40},
+			ui.Column{Header: "Hits", Align: ui.AlignRight},
+			ui.Column{Header: "Share", Align: ui.AlignRight},
+			ui.Column{Header: "Milestones", Align: ui.AlignLeft},
+		)
+		for i, item := range report.Entries {
+			pct := (float64(item.Count) / float64(report.TotalMilestones)) * 100
+			tbl.AddRow(
+				strconv.Itoa(i+1),
+				item.Name,
+				fmt.Sprintf("%d×", item.Count),
+				fmt.Sprintf("%.1f%%", pct),
+				formatMilestoneNumbers(item.Milestones, 5),
 			)
 		}
 	}
 
+	fmt.Println(tbl.String())
 	return nil
 }
 
@@ -342,6 +365,7 @@ func init() {
 	milestoneCmd.Flags().Int64Var(&milestoneMax, "max", 0, "Maximum scrobble position to include (inclusive, 0 = none)")
 	milestoneCmd.Flags().IntVarP(&milestoneLimit, "limit", "n", 0, "Maximum number of milestones to display (0 = all)")
 	milestoneCmd.Flags().BoolVarP(&milestoneReverse, "reverse", "r", false, "Display milestones in descending order (latest first)")
+	milestoneCmd.Flags().BoolVar(&milestoneNoPager, "no-pager", false, "Print all milestones directly without interactive scrolling")
 
 	milestoneTopCmd.PersistentFlags().Int64Var(&milestoneTopStep, "step", service.DefaultMilestoneStep, "Milestone interval to evaluate (must be a positive multiple of 100)")
 	milestoneTopCmd.PersistentFlags().Int64Var(&milestoneTopMin, "min", 0, "Minimum scrobble position to include (inclusive, 0 = none)")

@@ -8,6 +8,7 @@ import (
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
 	"github.com/mbagusaditya/scrobbles-cli/internal/period"
+	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 )
 
 var (
@@ -18,14 +19,14 @@ var (
 
 var infoCmd = &cobra.Command{
 	Use:   "info [track|artist|album] <query>",
-	Short: "Display detailed metadata and personal statistics for a music entity",
-	Long: `Display public catalog metadata combined with personal listening statistics
+	Short: "Display local metadata and personal statistics for a music entity",
+	Long: `Display local master metadata and personal listening statistics
 from your local SQLite database for a specific artist, album, or track.`,
 }
 
 var infoArtistCmd = &cobra.Command{
 	Use:   "artist <name>",
-	Short: "Display detailed artist information",
+	Short: "Display local artist information",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runInfo(cmd, "Artist", args[0])
@@ -34,7 +35,7 @@ var infoArtistCmd = &cobra.Command{
 
 var infoAlbumCmd = &cobra.Command{
 	Use:   "album <title>",
-	Short: "Display detailed album information",
+	Short: "Display local album information",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runInfo(cmd, "Album", args[0])
@@ -43,7 +44,7 @@ var infoAlbumCmd = &cobra.Command{
 
 var infoTrackCmd = &cobra.Command{
 	Use:   "track <title>",
-	Short: "Display detailed track information",
+	Short: "Display local track information",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runInfo(cmd, "Track", args[0])
@@ -95,42 +96,72 @@ func runInfo(cmd *cobra.Command, targetType, query string) error {
 		return humanizeError(err)
 	}
 
-	fmt.Printf("=== %s Info: %s ===\n\n", res.Type, res.Name)
+	fmt.Println(ui.Header(fmt.Sprintf("%s Info: %s", res.Type, res.Name)))
 
-	fmt.Println("--- Global Metadata ---")
+	metaRows := make([]ui.KV, 0, 5)
 	if res.Artist != "" {
-		fmt.Printf("Artist        : %s\n", res.Artist)
+		metaRows = append(metaRows, ui.KV{Label: "Artist", Value: res.Artist})
 	}
 	if res.Album != "" {
-		fmt.Printf("Album         : %s\n", res.Album)
+		metaRows = append(metaRows, ui.KV{Label: "Album", Value: res.Album})
 	}
 	if res.DurationSec > 0 {
 		min := res.DurationSec / 60
 		sec := res.DurationSec % 60
-		fmt.Printf("Duration      : %d:%02d\n", min, sec)
+		metaRows = append(metaRows, ui.KV{Label: "Duration", Value: fmt.Sprintf("%d:%02d", min, sec)})
 	}
-	if len(res.Tags) > 0 {
-		fmt.Printf("Tags          : %s\n", strings.Join(res.Tags, ", "))
+	if res.MBID != "" {
+		metaRows = append(metaRows, ui.KV{Label: "MBID", Value: res.MBID})
 	}
-	if res.GlobalListeners > 0 || res.GlobalPlaycount > 0 {
-		fmt.Printf("Global Stats  : %s listeners | %s total plays\n",
-			formatNumber(res.GlobalListeners), formatNumber(res.GlobalPlaycount))
+	if len(res.AliasVariants) > 0 {
+		metaRows = append(metaRows, ui.KV{Label: "Merged Aliases", Value: strings.Join(res.AliasVariants, ", ")})
 	}
-	if res.BioOrSummary != "" {
-		fmt.Printf("Summary       : %s\n", res.BioOrSummary)
-	}
-	fmt.Println()
 
-	fmt.Println("--- Your Statistics ---")
-	fmt.Printf("Period        : %s\n", periodLabel)
-	fmt.Printf("Your Plays    : %s scrobbles\n", formatNumber(res.UserPlaycount))
+	if len(metaRows) > 0 {
+		fmt.Println(ui.SectionHeading("Local Metadata"))
+		fmt.Println(ui.KeyValues(metaRows))
+		fmt.Println()
+	}
+
+	fmt.Println(ui.SectionHeading("Your Statistics"))
+	statRows := []ui.KV{
+		{Label: "Period", Value: periodLabel},
+		{Label: "Your Plays", Value: fmt.Sprintf("%s scrobbles", formatNumber(res.UserPlaycount)), Highlight: res.UserPlaycount > 0},
+	}
+
 	if res.UserPlaycount > 0 {
-		fmt.Printf("Share Ratio   : %.2f%% of total library (%s scrobbles)\n",
-			res.ShareRatio, formatNumber(res.TotalLibrary))
-		fmt.Printf("First Heard   : %s\n", res.FirstHeard.Format("2006-01-02 15:04"))
-		fmt.Printf("Last Heard    : %s\n", res.LastHeard.Format("2006-01-02 15:04"))
+		statRows = append(statRows,
+			ui.KV{
+				Label: "Share Ratio",
+				Value: fmt.Sprintf("%.2f%% of total library (%s scrobbles)", res.ShareRatio, formatNumber(res.TotalLibrary)),
+			},
+			ui.KV{
+				Label: "Active Days",
+				Value: formatNumber(res.ActiveDays),
+			},
+			ui.KV{
+				Label: "Resolved",
+				Value: fmt.Sprintf("%s / %s linked", formatNumber(res.ResolvedCount), formatNumber(res.UserPlaycount)),
+			},
+			ui.KV{
+				Label: "First Heard",
+				Value: res.FirstHeard.Format("2006-01-02 15:04"),
+			},
+			ui.KV{
+				Label: "Last Heard",
+				Value: res.LastHeard.Format("2006-01-02 15:04"),
+			},
+		)
+		fmt.Println(ui.KeyValues(statRows))
+
+		if res.UnresolvedCount > 0 {
+			fmt.Println()
+			fmt.Println(ui.Tip(fmt.Sprintf("%s scrobble(s) are unlinked. Run 'scrobbles resolve' to enrich local metadata.",
+				formatNumber(res.UnresolvedCount))))
+		}
 	} else {
-		fmt.Println("Status        : Never played in your local database.")
+		fmt.Println(ui.KeyValues(statRows))
+		fmt.Println(ui.Empty("Status        : Never played in your local database."))
 	}
 
 	return nil

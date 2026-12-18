@@ -12,10 +12,10 @@ import (
 
 // TopRepository provides top-ranked aggregation queries for tracks, artists, and albums.
 type TopRepository interface {
-	// FetchTrackCounts retrieves play counts per (raw_title, raw_artist) within the time range
+	// FetchTrackCounts retrieves play counts per (title, artist) within the time range
 	// without SQL LIMIT so alias variants can be merged in the service layer.
 	FetchTrackCounts(ctx context.Context, from, to time.Time) ([]model.TopItem, error)
-	// FetchArtistCounts retrieves unpaginated play counts per raw_artist so artist alias variants
+	// FetchArtistCounts retrieves unpaginated play counts per artist so artist alias variants
 	// can be merged in the service layer.
 	FetchArtistCounts(ctx context.Context, from, to time.Time) ([]model.TopItem, error)
 	FetchTopAlbums(ctx context.Context, from, to time.Time, limit int, reverse bool) ([]model.TopItem, error)
@@ -32,13 +32,18 @@ func NewTopRepository(db *sql.DB) TopRepository {
 }
 
 func (r *sqlTopRepository) FetchTrackCounts(ctx context.Context, from, to time.Time) ([]model.TopItem, error) {
-	whereClause, args := buildTopWhere([]string{"TRIM(raw_title) != ''"}, from, to)
+	whereClause, args := buildTopWhere([]string{"TRIM(COALESCE(sl.raw_title, t.title, '')) != ''"}, from, to)
 
 	query := fmt.Sprintf(`
-		SELECT MIN(TRIM(raw_title)), MIN(TRIM(raw_artist)), COUNT(*) AS play_count
-		FROM scrobble_logs
+		SELECT
+			MIN(TRIM(COALESCE(sl.raw_title, t.title, ''))),
+			MIN(TRIM(COALESCE(sl.raw_artist, a.name, ''))),
+			COUNT(*) AS play_count
+		FROM scrobble_logs sl
+		LEFT JOIN tracks t ON t.id = sl.track_id
+		LEFT JOIN artists a ON a.id = t.artist_id
 		%s
-		GROUP BY LOWER(TRIM(raw_title)), LOWER(TRIM(raw_artist))
+		GROUP BY LOWER(TRIM(COALESCE(sl.raw_title, t.title, ''))), LOWER(TRIM(COALESCE(sl.raw_artist, a.name, '')))
 	`, whereClause)
 
 	rows, err := r.db.QueryContext(ctx, query, args...)
@@ -59,20 +64,24 @@ func (r *sqlTopRepository) FetchTrackCounts(ctx context.Context, from, to time.T
 }
 
 func (r *sqlTopRepository) FetchArtistCounts(ctx context.Context, from, to time.Time) ([]model.TopItem, error) {
-	whereClause, args := buildTopWhere([]string{"TRIM(raw_artist) != ''"}, from, to)
+	whereClause, args := buildTopWhere([]string{"TRIM(COALESCE(sl.raw_artist, a.name, '')) != ''"}, from, to)
 
 	query := fmt.Sprintf(`
-		SELECT MIN(TRIM(raw_artist)), COUNT(*) AS play_count
-		FROM scrobble_logs
+		SELECT
+			MIN(TRIM(COALESCE(sl.raw_artist, a.name, ''))),
+			COUNT(*) AS play_count
+		FROM scrobble_logs sl
+		LEFT JOIN tracks t ON t.id = sl.track_id
+		LEFT JOIN artists a ON a.id = t.artist_id
 		%s
-		GROUP BY LOWER(TRIM(raw_artist))
+		GROUP BY LOWER(TRIM(COALESCE(sl.raw_artist, a.name, '')))
 	`, whereClause)
 
 	return r.queryTopPairs(ctx, query, args...)
 }
 
 func (r *sqlTopRepository) FetchTopAlbums(ctx context.Context, from, to time.Time, limit int, reverse bool) ([]model.TopItem, error) {
-	whereClause, args := buildTopWhere([]string{"raw_album IS NOT NULL", "TRIM(raw_album) != ''"}, from, to)
+	whereClause, args := buildTopWhere([]string{"sl.raw_album IS NOT NULL", "TRIM(sl.raw_album) != ''"}, from, to)
 
 	orderDir := "DESC"
 	if reverse {
@@ -80,11 +89,11 @@ func (r *sqlTopRepository) FetchTopAlbums(ctx context.Context, from, to time.Tim
 	}
 
 	query := fmt.Sprintf(`
-		SELECT MIN(TRIM(raw_album)), COUNT(*) AS play_count
-		FROM scrobble_logs
+		SELECT MIN(TRIM(sl.raw_album)), COUNT(*) AS play_count
+		FROM scrobble_logs sl
 		%s
-		GROUP BY LOWER(TRIM(raw_album))
-		ORDER BY play_count %s, MIN(TRIM(raw_album)) COLLATE NOCASE ASC
+		GROUP BY LOWER(TRIM(sl.raw_album))
+		ORDER BY play_count %s, MIN(TRIM(sl.raw_album)) COLLATE NOCASE ASC
 		LIMIT ?
 	`, whereClause, orderDir)
 
@@ -115,11 +124,11 @@ func buildTopWhere(baseConds []string, from, to time.Time) (string, []any) {
 	var args []any
 
 	if !from.IsZero() {
-		conds = append(conds, "played_at >= ?")
+		conds = append(conds, "sl.played_at >= ?")
 		args = append(args, from.Unix())
 	}
 	if !to.IsZero() {
-		conds = append(conds, "played_at <= ?")
+		conds = append(conds, "sl.played_at <= ?")
 		args = append(args, to.Unix())
 	}
 

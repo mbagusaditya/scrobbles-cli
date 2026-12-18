@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 )
 
 var (
@@ -24,7 +25,7 @@ Use 'db push' to upload local changes to Turso, or 'db pull' to fetch records fr
 
 var dbPushCmd = &cobra.Command{
 	Use:   "push",
-	Short: "Upload scrobbles from local SQLite to Turso Cloud",
+	Short: "Upload scrobbles and alias rules from local SQLite to Turso Cloud",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runDBTransfer(cmd, model.DirectionPush)
 	},
@@ -32,7 +33,7 @@ var dbPushCmd = &cobra.Command{
 
 var dbPullCmd = &cobra.Command{
 	Use:   "pull",
-	Short: "Pull scrobbles from Turso Cloud into local SQLite",
+	Short: "Pull scrobbles and alias rules from Turso Cloud into local SQLite",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runDBTransfer(cmd, model.DirectionPull)
 	},
@@ -40,7 +41,7 @@ var dbPullCmd = &cobra.Command{
 
 var dbStatusCmd = &cobra.Command{
 	Use:   "status",
-	Short: "Compare entity counts between local SQLite and Turso Cloud",
+	Short: "Compare entity and alias counts between local SQLite and Turso Cloud",
 	RunE:  runDBStatus,
 }
 
@@ -76,19 +77,28 @@ func runDBTransfer(cmd *cobra.Command, dir model.ReplicaDirection) error {
 	}
 
 	if dir == model.DirectionPush {
-		fmt.Printf("Starting PUSH (Local SQLite -> Turso Cloud) [%s]...\n\n", modeLabel)
+		fmt.Println(ui.Header("PUSH: Local SQLite -> Turso Cloud"))
 	} else {
-		fmt.Printf("Starting PULL (Turso Cloud -> Local SQLite) [%s]...\n\n", modeLabel)
+		fmt.Println(ui.Header("PULL: Turso Cloud -> Local SQLite"))
 	}
+	fmt.Println(ui.StatusLine("Mode", modeLabel, ui.StatusNeutral))
+	fmt.Println()
 
 	onProgress := func(p model.ReplicaProgress) {
+		stage := ui.BadgeTag(p.Stage)
 		if p.Stage == "fingerprints" {
-			fmt.Printf("  [fingerprints] %s missing records detected out of %s source entries\n",
-				formatNumber(p.Processed), formatNumber(p.Total))
+			fmt.Printf("  %s %s missing records detected out of %s source entries\n",
+				stage,
+				ui.Highlight.Render(formatNumber(p.Processed)),
+				ui.Muted.Render(formatNumber(p.Total)),
+			)
 			return
 		}
-		fmt.Printf("  [%s] %s / %s rows processed\n",
-			p.Stage, formatNumber(p.Processed), formatNumber(p.Total))
+		fmt.Printf("  %s %s / %s rows processed\n",
+			stage,
+			ui.Value.Render(formatNumber(p.Processed)),
+			ui.Muted.Render(formatNumber(p.Total)),
+		)
 	}
 
 	opts := model.ReplicaOptions{
@@ -107,13 +117,42 @@ func runDBTransfer(cmd *cobra.Command, dir model.ReplicaDirection) error {
 		return humanizeError(err)
 	}
 
-	fmt.Printf("\n%s synchronization completed in %s!\n", dir, res.Duration.Round(1000000))
+	fmt.Println()
+	fmt.Println(ui.Success.Render(fmt.Sprintf("%s synchronization completed in %s!", dir, res.Duration.Round(1000000))))
+	fmt.Println()
+
+	rows := make([]ui.KV, 0, 6)
 	if dbSyncBackfill {
-		fmt.Printf("Missing Found : %s\n", formatNumber(res.MissingDetected))
+		rows = append(rows, ui.KV{
+			Label:     "Missing Found",
+			Value:     formatNumber(res.MissingDetected),
+			Highlight: res.MissingDetected > 0,
+		})
 	}
-	fmt.Printf("Artists       : %s processed (%s new)\n", formatNumber(res.ArtistsProcessed), formatNumber(res.ArtistsInserted))
-	fmt.Printf("Tracks        : %s processed (%s new)\n", formatNumber(res.TracksProcessed), formatNumber(res.TracksInserted))
-	fmt.Printf("Scrobble Logs : %s processed (%s synced)\n", formatNumber(res.LogsProcessed), formatNumber(res.LogsInserted))
+	rows = append(rows,
+		ui.KV{
+			Label: "Artist Aliases",
+			Value: fmt.Sprintf("%s processed (%s synced)", formatNumber(res.ArtistAliasesProcessed), formatNumber(res.ArtistAliasesSynced)),
+		},
+		ui.KV{
+			Label: "Track Aliases",
+			Value: fmt.Sprintf("%s processed (%s synced)", formatNumber(res.TrackAliasesProcessed), formatNumber(res.TrackAliasesSynced)),
+		},
+		ui.KV{
+			Label: "Artists",
+			Value: fmt.Sprintf("%s processed (%s new)", formatNumber(res.ArtistsProcessed), formatNumber(res.ArtistsInserted)),
+		},
+		ui.KV{
+			Label: "Tracks",
+			Value: fmt.Sprintf("%s processed (%s new)", formatNumber(res.TracksProcessed), formatNumber(res.TracksInserted)),
+		},
+		ui.KV{
+			Label:     "Scrobble Logs",
+			Value:     fmt.Sprintf("%s processed (%s synced)", formatNumber(res.LogsProcessed), formatNumber(res.LogsInserted)),
+			Highlight: res.LogsInserted > 0,
+		},
+	)
+	fmt.Println(ui.KeyValues(rows))
 
 	return nil
 }
@@ -146,15 +185,22 @@ func runDBStatus(cmd *cobra.Command, args []string) error {
 		remoteLatest = remote.LatestPlayed.Format("2006-01-02 15:04:05")
 	}
 
-	fmt.Println("=== Database Replication Status ===")
-	fmt.Printf("Local Path    : %s\n\n", cfg.LocalDBPath)
+	fmt.Println(ui.Header("Database Replication Status"))
+	fmt.Println(ui.StatusLine("Local Path", cfg.LocalDBPath, ui.StatusNeutral))
+	fmt.Println()
 
-	fmt.Printf("%-15s | %-15s | %-15s\n", "Metric", "Local SQLite", "Turso Cloud")
-	fmt.Println("---------------------------------------------------")
-	fmt.Printf("%-15s | %-15s | %-15s\n", "Artists", formatNumber(local.ArtistsCount), formatNumber(remote.ArtistsCount))
-	fmt.Printf("%-15s | %-15s | %-15s\n", "Tracks", formatNumber(local.TracksCount), formatNumber(remote.TracksCount))
-	fmt.Printf("%-15s | %-15s | %-15s\n", "Scrobble Logs", formatNumber(local.LogsCount), formatNumber(remote.LogsCount))
-	fmt.Printf("%-15s | %-15s | %-15s\n", "Latest Scrobble", localLatest, remoteLatest)
+	tbl := ui.NewTable(
+		ui.Column{Header: "Metric", Align: ui.AlignLeft},
+		ui.Column{Header: "Local SQLite", Align: ui.AlignRight},
+		ui.Column{Header: "Turso Cloud", Align: ui.AlignRight},
+	)
+	tbl.AddRow("Artists", formatNumber(local.ArtistsCount), formatNumber(remote.ArtistsCount))
+	tbl.AddRow("Tracks", formatNumber(local.TracksCount), formatNumber(remote.TracksCount))
+	tbl.AddRow("Scrobble Logs", formatNumber(local.LogsCount), formatNumber(remote.LogsCount))
+	tbl.AddRow("Artist Aliases", formatNumber(local.ArtistAliasesCount), formatNumber(remote.ArtistAliasesCount))
+	tbl.AddRow("Track Aliases", formatNumber(local.TrackAliasesCount), formatNumber(remote.TrackAliasesCount))
+	tbl.AddRow("Latest Scrobble", localLatest, remoteLatest)
 
+	fmt.Println(tbl.String())
 	return nil
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
 	"github.com/mbagusaditya/scrobbles-cli/internal/period"
+	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 )
 
 var (
@@ -60,7 +61,7 @@ func startSpinner(msg string) *spinner {
 				fmt.Print("\r\033[K")
 				return
 			default:
-				fmt.Printf("\r%s %s", frames[i%len(frames)], s.message)
+				fmt.Printf("\r%s %s", ui.Highlight.Render(frames[i%len(frames)]), ui.Muted.Render(s.message))
 				i++
 				time.Sleep(80 * time.Millisecond)
 			}
@@ -129,12 +130,14 @@ func runSync(cmd *cobra.Command, args []string) error {
 	}
 
 	sourceName := scrobbleSvc.ProviderName()
-	fmt.Printf("Starting scrobble sync (source: %s)...\n", sourceName)
+	fmt.Println(ui.Header("Scrobble Sync"))
+	fmt.Println(ui.StatusLine("Source", sourceName, ui.StatusNeutral))
 	if fromTime.IsZero() {
-		fmt.Printf("Range: [Last scrobble in DB] to %s\n\n", toTime.Format("2006-01-02 15:04:05"))
+		fmt.Println(ui.StatusLine("Range", fmt.Sprintf("[Last scrobble in DB] to %s", toTime.Format("2006-01-02 15:04:05")), ui.StatusNeutral))
 	} else {
-		fmt.Printf("Range: %s to %s\n\n", fromTime.Format("2006-01-02 15:04:05"), toTime.Format("2006-01-02 15:04:05"))
+		fmt.Println(ui.StatusLine("Range", fmt.Sprintf("%s to %s", fromTime.Format("2006-01-02 15:04:05"), toTime.Format("2006-01-02 15:04:05")), ui.StatusNeutral))
 	}
+	fmt.Println()
 
 	sp := startSpinner(fmt.Sprintf("Contacting %s API...", sourceName))
 	defer func() {
@@ -145,14 +148,26 @@ func runSync(cmd *cobra.Command, args []string) error {
 		sp.stopSpinner()
 
 		if p.TotalPages > 0 {
-			fmt.Printf("[Page %d/%d] Fetched: %d | Inserted: %d | Skipped: %d\n",
-				p.Page, p.TotalPages, p.Fetched, p.Inserted, p.Skipped)
+			fmt.Printf("  %s Fetched: %s  %s  Inserted: %s  %s  Skipped: %s\n",
+				ui.BadgeTag(fmt.Sprintf("Page %d/%d", p.Page, p.TotalPages)),
+				ui.Value.Render(formatNumber(p.Fetched)),
+				ui.Muted.Render("|"),
+				ui.Success.Render(formatNumber(p.Inserted)),
+				ui.Muted.Render("|"),
+				ui.Muted.Render(formatNumber(p.Skipped)),
+			)
 			if p.Page < p.TotalPages {
 				sp = startSpinner(fmt.Sprintf("Fetching page %d/%d...", p.Page+1, p.TotalPages))
 			}
 		} else {
-			fmt.Printf("[Page %d] Fetched: %d | Inserted: %d | Skipped: %d\n",
-				p.Page, p.Fetched, p.Inserted, p.Skipped)
+			fmt.Printf("  %s Fetched: %s  %s  Inserted: %s  %s  Skipped: %s\n",
+				ui.BadgeTag(fmt.Sprintf("Page %d", p.Page)),
+				ui.Value.Render(formatNumber(p.Fetched)),
+				ui.Muted.Render("|"),
+				ui.Success.Render(formatNumber(p.Inserted)),
+				ui.Muted.Render("|"),
+				ui.Muted.Render(formatNumber(p.Skipped)),
+			)
 			sp = startSpinner(fmt.Sprintf("Fetching page %d...", p.Page+1))
 		}
 	}
@@ -162,16 +177,23 @@ func runSync(cmd *cobra.Command, args []string) error {
 
 	if err != nil {
 		if result != nil && (result.Inserted > 0 || result.Skipped > 0) {
-			fmt.Printf("\n⚠️  Sync interrupted due to an error:\n")
-			fmt.Printf("Partial progress saved -> Inserted: %d, Skipped: %d\n", result.Inserted, result.Skipped)
+			fmt.Println()
+			fmt.Println(ui.Warning.Render("Sync interrupted due to an error."))
+			fmt.Println(ui.StatusLine("Partial Progress",
+				fmt.Sprintf("Inserted: %s, Skipped: %s", formatNumber(result.Inserted), formatNumber(result.Skipped)),
+				ui.StatusWarning,
+			))
 		}
 		return humanizeError(err)
 	}
 
-	fmt.Println("\nSync completed!")
-	fmt.Printf("Total Fetched   : %s\n", formatNumber(result.Fetched))
-	fmt.Printf("Total Inserted  : %s\n", formatNumber(result.Inserted))
-	fmt.Printf("Total Duplicate : %s\n", formatNumber(result.Skipped))
+	fmt.Println()
+	fmt.Println(ui.Success.Render("Sync completed!"))
+	fmt.Println(ui.KeyValues([]ui.KV{
+		{Label: "Total Fetched", Value: formatNumber(result.Fetched)},
+		{Label: "Total Inserted", Value: formatNumber(result.Inserted), Highlight: result.Inserted > 0},
+		{Label: "Total Duplicate", Value: formatNumber(result.Skipped)},
+	}))
 
 	return nil
 }

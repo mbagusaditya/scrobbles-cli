@@ -2,11 +2,13 @@ package cmd
 
 import (
 	"fmt"
+	"strconv"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
 	"github.com/mbagusaditya/scrobbles-cli/internal/period"
+	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 )
 
 var (
@@ -138,28 +140,43 @@ func runTop(cmd *cobra.Command, targetType string) error {
 	if topReverse {
 		heading = fmt.Sprintf("Bottom %d %ss", limit, targetType)
 	}
-	fmt.Printf("=== %s (%s) ===\n\n", heading, periodLabel)
+	fmt.Println(ui.Header(fmt.Sprintf("%s (%s)", heading, periodLabel)))
+
 	if len(items) == 0 {
-		fmt.Println("No scrobble records found for this period.")
+		fmt.Println(ui.Empty("No scrobble records found for this period."))
 		return nil
 	}
 
-	names := make([]string, len(items))
-	for i, item := range items {
-		names[i] = item.Name
-	}
-	colWidth := calcColumnWidth(names, 25, 45)
-
-	for i, item := range items {
-		paddedName := padRight(item.Name, colWidth)
-		formattedCount := formatNumber(item.Count)
-
+	hasDetail := false
+	for _, item := range items {
 		if item.Detail != "" {
-			fmt.Printf(" %2d.  %s  by %s  %6s scrobbles\n", i+1, paddedName, padRight(item.Detail, 20), formattedCount)
-		} else {
-			fmt.Printf(" %2d.  %s  %6s scrobbles\n", i+1, paddedName, formattedCount)
+			hasDetail = true
+			break
 		}
 	}
 
+	var tbl *ui.Table
+	if hasDetail {
+		tbl = ui.NewTable(
+			ui.Column{Header: "#", Align: ui.AlignRight},
+			ui.Column{Header: targetType, Align: ui.AlignLeft, MaxW: 45},
+			ui.Column{Header: "Artist", Align: ui.AlignLeft, MaxW: 25},
+			ui.Column{Header: "Scrobbles", Align: ui.AlignRight},
+		)
+		for i, item := range items {
+			tbl.AddRow(strconv.Itoa(i+1), item.Name, item.Detail, formatNumber(item.Count))
+		}
+	} else {
+		tbl = ui.NewTable(
+			ui.Column{Header: "#", Align: ui.AlignRight},
+			ui.Column{Header: targetType, Align: ui.AlignLeft, MaxW: 45},
+			ui.Column{Header: "Scrobbles", Align: ui.AlignRight},
+		)
+		for i, item := range items {
+			tbl.AddRow(strconv.Itoa(i+1), item.Name, formatNumber(item.Count))
+		}
+	}
+
+	fmt.Println(tbl.String())
 	return nil
 }

@@ -10,7 +10,7 @@ import (
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
 )
 
-// ScrobbleRepository menangani persistensi dan pembacaan log riwayat scrobble mentah.
+// ScrobbleRepository menangani persistensi dan pembacaan log riwayat scrobble.
 type ScrobbleRepository interface {
 	GetLastPlayedAt(ctx context.Context) (time.Time, error)
 	InsertBatch(ctx context.Context, scrobbles []*model.Scrobble) (inserted int, skipped int, err error)
@@ -100,19 +100,19 @@ func (r *sqlScrobbleRepository) List(ctx context.Context, filter model.ScrobbleL
 	var args []any
 
 	if filter.Artist != "" {
-		conds = append(conds, "raw_artist = ? COLLATE NOCASE")
+		conds = append(conds, "COALESCE(sl.raw_artist, a.name) = ? COLLATE NOCASE")
 		args = append(args, filter.Artist)
 	}
 	if filter.Album != "" {
-		conds = append(conds, "raw_album = ? COLLATE NOCASE")
+		conds = append(conds, "sl.raw_album = ? COLLATE NOCASE")
 		args = append(args, filter.Album)
 	}
 	if !filter.From.IsZero() {
-		conds = append(conds, "played_at >= ?")
+		conds = append(conds, "sl.played_at >= ?")
 		args = append(args, filter.From.Unix())
 	}
 	if !filter.To.IsZero() {
-		conds = append(conds, "played_at <= ?")
+		conds = append(conds, "sl.played_at <= ?")
 		args = append(args, filter.To.Unix())
 	}
 
@@ -121,14 +121,23 @@ func (r *sqlScrobbleRepository) List(ctx context.Context, filter model.ScrobbleL
 		whereClause = "WHERE " + strings.Join(conds, " AND ")
 	}
 
-	orderClause := "ORDER BY played_at DESC, id DESC"
+	orderClause := "ORDER BY sl.played_at DESC, sl.id DESC"
 	if filter.Reverse {
-		orderClause = "ORDER BY played_at ASC, id ASC"
+		orderClause = "ORDER BY sl.played_at ASC, sl.id ASC"
 	}
 
 	query := fmt.Sprintf(`
-		SELECT id, track_id, raw_title, raw_artist, raw_album, played_at, created_at
-		FROM scrobble_logs
+		SELECT
+			sl.id,
+			sl.track_id,
+			COALESCE(sl.raw_title, t.title, '') AS raw_title,
+			COALESCE(sl.raw_artist, a.name, '') AS raw_artist,
+			sl.raw_album,
+			sl.played_at,
+			sl.created_at
+		FROM scrobble_logs sl
+		LEFT JOIN tracks t ON t.id = sl.track_id
+		LEFT JOIN artists a ON a.id = t.artist_id
 		%s
 		%s
 		LIMIT ? OFFSET ?

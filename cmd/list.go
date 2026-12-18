@@ -2,10 +2,12 @@ package cmd
 
 import (
 	"fmt"
+	"strconv"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 )
 
 var (
@@ -87,45 +89,59 @@ func runLibraryList(cmd *cobra.Command, targetType string) error {
 	}
 
 	if result.TotalItems == 0 {
-		fmt.Printf("%s library is empty. No scrobbles have been recorded yet.\n", targetType)
+		fmt.Println(ui.Empty(fmt.Sprintf("%s library is empty. No scrobbles have been recorded yet.", targetType)))
 		return nil
 	}
 
 	if len(result.Items) == 0 {
-		fmt.Printf("Page %d is empty. Total pages available: %d.\n", page, result.TotalPages)
+		fmt.Println(ui.Empty(fmt.Sprintf("Page %d is empty. Total pages available: %d.", page, result.TotalPages)))
 		return nil
 	}
 
-	fmt.Printf("=== Library %ss (A-Z) ===\n\n", targetType)
+	fmt.Println(ui.Header(fmt.Sprintf("Library %ss (A-Z)", targetType)))
 
-	names := make([]string, len(result.Items))
-	for i, item := range result.Items {
-		names[i] = item.Name
-	}
-	maxColWidth := calcColumnWidth(names, 25, 45)
-
-	startIndex := (page-1)*limit + 1
-
-	for i, item := range result.Items {
-		rowNumber := startIndex + i
-		paddedName := padRight(item.Name, maxColWidth)
-		formattedPlays := formatNumber(item.TotalPlays)
-
+	hasDetail := false
+	for _, item := range result.Items {
 		if item.Detail != "" {
-			fmt.Printf(" %3d.  %s  by %s  %5s plays\n", rowNumber, paddedName, padRight(item.Detail, 20), formattedPlays)
-		} else {
-			fmt.Printf(" %3d.  %s  %5s plays\n", rowNumber, paddedName, formattedPlays)
+			hasDetail = true
+			break
 		}
 	}
+
+	startIndex := (page-1)*limit + 1
+	var tbl *ui.Table
+	if hasDetail {
+		tbl = ui.NewTable(
+			ui.Column{Header: "#", Align: ui.AlignRight},
+			ui.Column{Header: targetType, Align: ui.AlignLeft, MaxW: 45},
+			ui.Column{Header: "Artist", Align: ui.AlignLeft, MaxW: 25},
+			ui.Column{Header: "Plays", Align: ui.AlignRight},
+		)
+		for i, item := range result.Items {
+			tbl.AddRow(strconv.Itoa(startIndex+i), item.Name, item.Detail, formatNumber(item.TotalPlays))
+		}
+	} else {
+		tbl = ui.NewTable(
+			ui.Column{Header: "#", Align: ui.AlignRight},
+			ui.Column{Header: targetType, Align: ui.AlignLeft, MaxW: 45},
+			ui.Column{Header: "Plays", Align: ui.AlignRight},
+		)
+		for i, item := range result.Items {
+			tbl.AddRow(strconv.Itoa(startIndex+i), item.Name, formatNumber(item.TotalPlays))
+		}
+	}
+
+	fmt.Println(tbl.String())
 
 	startItem := startIndex
 	endItem := startIndex + len(result.Items) - 1
 
-	fmt.Printf("\nShowing %d-%d of %s %ss (Page %d/%d)\n",
-		startItem, endItem, formatNumber(result.TotalItems), targetType, page, result.TotalPages)
+	fmt.Println()
+	fmt.Println(ui.Muted.Render(fmt.Sprintf("Showing %d-%d of %s %ss (Page %d/%d)",
+		startItem, endItem, formatNumber(result.TotalItems), targetType, page, result.TotalPages)))
 
 	if page < result.TotalPages {
-		fmt.Printf("Use '-p %d' to view the next page.\n", page+1)
+		fmt.Println(ui.Tip(fmt.Sprintf("Use '-p %d' to view the next page.", page+1)))
 	}
 
 	return nil

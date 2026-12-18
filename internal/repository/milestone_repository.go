@@ -44,18 +44,30 @@ func (r *sqlMilestoneRepository) GetScrobbleAtPosition(ctx context.Context, posi
 	}
 
 	query := `
-		SELECT raw_title, raw_artist, COALESCE(raw_album, ''), played_at
-		FROM scrobble_logs
-		ORDER BY played_at ASC, id ASC
+		SELECT
+			COALESCE(sl.raw_title, t.title, ''),
+			COALESCE(sl.raw_artist, a.name, ''),
+			COALESCE(sl.raw_album, ''),
+			sl.played_at
+		FROM scrobble_logs sl
+		LEFT JOIN tracks t ON t.id = sl.track_id
+		LEFT JOIN artists a ON a.id = t.artist_id
+		ORDER BY sl.played_at ASC, sl.id ASC
 		LIMIT 1 OFFSET ?
 	`
 	offset := position - 1
 
 	if total > 0 && position <= total && position > total/2 {
 		query = `
-			SELECT raw_title, raw_artist, COALESCE(raw_album, ''), played_at
-			FROM scrobble_logs
-			ORDER BY played_at DESC, id DESC
+			SELECT
+				COALESCE(sl.raw_title, t.title, ''),
+				COALESCE(sl.raw_artist, a.name, ''),
+				COALESCE(sl.raw_album, ''),
+				sl.played_at
+			FROM scrobble_logs sl
+			LEFT JOIN tracks t ON t.id = sl.track_id
+			LEFT JOIN artists a ON a.id = t.artist_id
+			ORDER BY sl.played_at DESC, sl.id DESC
 			LIMIT 1 OFFSET ?
 		`
 		offset = total - position
@@ -98,15 +110,25 @@ func (r *sqlMilestoneRepository) GetMilestoneEntriesByStep(ctx context.Context, 
 			SELECT
 				ROW_NUMBER() OVER (ORDER BY played_at ASC, id ASC) AS rn,
 				COUNT(*) OVER () AS total_count,
+				track_id,
 				raw_title,
 				raw_artist,
 				COALESCE(raw_album, '') AS raw_album,
 				played_at
 			FROM scrobble_logs
 		)
-		SELECT rn, total_count, raw_title, raw_artist, raw_album, played_at
-		FROM numbered
-		WHERE rn % ? = 0
+		SELECT
+			n.rn,
+			n.total_count,
+			COALESCE(n.raw_title, t.title, ''),
+			COALESCE(n.raw_artist, a.name, ''),
+			n.raw_album,
+			n.played_at
+		FROM numbered n
+		LEFT JOIN tracks t ON t.id = n.track_id
+		LEFT JOIN artists a ON a.id = t.artist_id
+		WHERE n.rn % ? = 0
+		ORDER BY n.rn ASC
 	`
 
 	rows, err := r.db.QueryContext(ctx, query, step)

@@ -5,6 +5,8 @@ import (
 	"runtime"
 
 	"github.com/spf13/cobra"
+
+	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 )
 
 // Variabel ini dapat di-override saat build menggunakan:
@@ -19,10 +21,12 @@ var versionCmd = &cobra.Command{
 	Use:   "version",
 	Short: "Menampilkan informasi versi aplikasi",
 	Run: func(cmd *cobra.Command, args []string) {
-		fmt.Printf("scrobbles-cli %s\n", Version)
-		fmt.Printf("  Commit     : %s\n", GitCommit)
-		fmt.Printf("  Build Date : %s\n", BuildDate)
-		fmt.Printf("  Go Version : %s (%s/%s)\n", runtime.Version(), runtime.GOOS, runtime.GOARCH)
+		fmt.Println(ui.Title.Render("scrobbles-cli") + " " + ui.Highlight.Render(Version))
+		fmt.Println(ui.KeyValues([]ui.KV{
+			{Label: "Commit", Value: GitCommit},
+			{Label: "Build Date", Value: BuildDate},
+			{Label: "Go Version", Value: fmt.Sprintf("%s (%s/%s)", runtime.Version(), runtime.GOOS, runtime.GOARCH)},
+		}))
 	},
 }
 

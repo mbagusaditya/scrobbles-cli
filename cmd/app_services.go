@@ -22,16 +22,25 @@ func (a *App) dbAndAlias() (*sql.DB, *service.AliasService, error) {
 
 func (a *App) AliasService() (*service.AliasService, error) {
 	return lazyInit(&a.aliasSvc, func() (*service.AliasService, error) {
-		aliasRepo, err := repository.NewAliasRepository("")
+		database, err := a.DB()
 		if err != nil {
-			return nil, fmt.Errorf("failed to initialize alias repository: %w", err)
+			return nil, err
 		}
+		aliasRepo := repository.NewAliasRepository(database)
 		svc, err := service.NewAliasService(aliasRepo)
 		if err != nil {
 			return nil, fmt.Errorf("failed to load alias configuration: %w", err)
 		}
 		return svc, nil
 	})
+}
+
+func (a *App) AliasSuggestService() (*service.AliasSuggestService, error) {
+	database, aliasSvc, err := a.dbAndAlias()
+	if err != nil {
+		return nil, err
+	}
+	return service.NewAliasSuggestService(repository.NewAliasSuggestRepository(database), aliasSvc), nil
 }
 
 func (a *App) ReplicaService() (*service.ReplicaService, error) {
@@ -76,11 +85,7 @@ func (a *App) InfoService() (*service.InfoService, error) {
 		if err != nil {
 			return nil, err
 		}
-		metaProv, err := a.MetadataProvider()
-		if err != nil {
-			return nil, err
-		}
-		return service.NewInfoService(repository.NewInfoRepository(database), metaProv, aliasSvc), nil
+		return service.NewInfoService(repository.NewInfoRepository(database), aliasSvc), nil
 	})
 }
 

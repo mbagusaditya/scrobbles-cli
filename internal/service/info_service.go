@@ -6,26 +6,23 @@ import (
 	"strings"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
-	"github.com/mbagusaditya/scrobbles-cli/internal/provider"
 	"github.com/mbagusaditya/scrobbles-cli/internal/repository"
 )
 
-// InfoService combines public catalog metadata from a MetadataProvider with local listening statistics.
+// InfoService builds 100% local-first entity profiles from SQLite master tables and listening history.
 type InfoService struct {
-	repo     repository.InfoRepository
-	metadata provider.MetadataProvider
-	alias    *AliasService
+	repo  repository.InfoRepository
+	alias *AliasService
 }
 
-func NewInfoService(repo repository.InfoRepository, metadata provider.MetadataProvider, alias *AliasService) *InfoService {
+func NewInfoService(repo repository.InfoRepository, alias *AliasService) *InfoService {
 	return &InfoService{
-		repo:     repo,
-		metadata: metadata,
-		alias:    alias,
+		repo:  repo,
+		alias: alias,
 	}
 }
 
-// GetArtistInfo retrieves artist statistics across all artist alias variants enriched with public catalog metadata.
+// GetArtistInfo retrieves local artist metadata and listening statistics across all artist alias variants.
 func (s *InfoService) GetArtistInfo(ctx context.Context, filter model.InfoFilter) (*model.EntityInfoResult, error) {
 	rawArtist := strings.TrimSpace(filter.Query)
 	if rawArtist == "" {
@@ -39,18 +36,17 @@ func (s *InfoService) GetArtistInfo(ctx context.Context, filter model.InfoFilter
 		return nil, err
 	}
 
-	res := buildBaseInfoResult("Artist", canonicalArtist, "", stat)
+	res := buildBaseInfoResult("Artist", canonicalArtist, "", stat, filterAliases(canonicalArtist, artistVariants))
 
-	if s.metadata != nil {
-		if apiInfo, err := s.metadata.GetArtistInfo(ctx, canonicalArtist); err == nil {
-			applyArtistMetadata(res, apiInfo)
-		}
+	if meta, err := s.repo.GetLocalArtistMetadata(ctx, artistVariants); err == nil && meta != nil {
+		res.MBID = meta.MBID
+		res.ImageURL = meta.ImageURL
 	}
 
 	return res, nil
 }
 
-// GetTrackInfo retrieves track statistics and metadata, supporting artist + track alias expansion and artist detection.
+// GetTrackInfo retrieves local track metadata and listening statistics with artist/track alias expansion.
 func (s *InfoService) GetTrackInfo(ctx context.Context, filter model.InfoFilter) (*model.EntityInfoResult, error) {
 	rawQuery := strings.TrimSpace(filter.Query)
 	rawArtist := strings.TrimSpace(filter.Artist)
@@ -82,18 +78,20 @@ func (s *InfoService) GetTrackInfo(ctx context.Context, filter model.InfoFilter)
 		return nil, err
 	}
 
-	res := buildBaseInfoResult("Track", canonicalTitle, canonicalArtist, stat)
+	res := buildBaseInfoResult("Track", canonicalTitle, canonicalArtist, stat, filterAliases(canonicalTitle, titleVariants))
 
-	if canonicalArtist != "" && s.metadata != nil {
-		if apiInfo, err := s.metadata.GetTrackInfo(ctx, canonicalArtist, canonicalTitle); err == nil {
-			applyTrackMetadata(res, apiInfo)
+	if meta, err := s.repo.GetLocalTrackMetadata(ctx, artistVariants, titleVariants); err == nil && meta != nil {
+		res.Album = meta.AlbumName
+		res.CoverURL = meta.CoverURL
+		if meta.DurationMs > 0 {
+			res.DurationSec = int(meta.DurationMs / 1000)
 		}
 	}
 
 	return res, nil
 }
 
-// GetAlbumInfo retrieves album statistics across artist alias variants and public catalog metadata.
+// GetAlbumInfo retrieves local album metadata and listening statistics across artist alias variants.
 func (s *InfoService) GetAlbumInfo(ctx context.Context, filter model.InfoFilter) (*model.EntityInfoResult, error) {
 	albumName := strings.TrimSpace(filter.Query)
 	rawArtist := strings.TrimSpace(filter.Artist)
@@ -123,12 +121,10 @@ func (s *InfoService) GetAlbumInfo(ctx context.Context, filter model.InfoFilter)
 		return nil, err
 	}
 
-	res := buildBaseInfoResult("Album", albumName, canonicalArtist, stat)
+	res := buildBaseInfoResult("Album", albumName, canonicalArtist, stat, filterAliases(canonicalArtist, artistVariants))
 
-	if canonicalArtist != "" && s.metadata != nil {
-		if apiInfo, err := s.metadata.GetAlbumInfo(ctx, canonicalArtist, albumName); err == nil {
-			applyAlbumMetadata(res, apiInfo)
-		}
+	if meta, err := s.repo.GetLocalAlbumMetadata(ctx, artistVariants, albumName); err == nil && meta != nil {
+		res.CoverURL = meta.CoverURL
 	}
 
 	return res, nil
@@ -185,50 +181,34 @@ func (s *InfoService) pickSingleCanonicalArtist(entityLabel, entityName string, 
 	return canonicalCandidates[0], nil
 }
 
-func buildBaseInfoResult(entityType, name, artist string, stat *repository.EntityPlayStats) *model.EntityInfoResult {
+func buildBaseInfoResult(entityType, name, artist string, stat *repository.EntityPlayStats, aliases []string) *model.EntityInfoResult {
 	var shareRatio float64
 	if stat.TotalLibrary > 0 {
 		shareRatio = (float64(stat.UserPlays) / float64(stat.TotalLibrary)) * 100.0
 	}
 
 	return &model.EntityInfoResult{
-		Type:          entityType,
-		Name:          name,
-		Artist:        artist,
-		UserPlaycount: stat.UserPlays,
-		TotalLibrary:  stat.TotalLibrary,
-		ShareRatio:    shareRatio,
-		FirstHeard:    stat.FirstHeard,
-		LastHeard:     stat.LastHeard,
+		Type:            entityType,
+		Name:            name,
+		Artist:          artist,
+		UserPlaycount:   stat.UserPlays,
+		TotalLibrary:    stat.TotalLibrary,
+		ShareRatio:      shareRatio,
+		ActiveDays:      stat.ActiveDays,
+		ResolvedCount:   stat.ResolvedCount,
+		UnresolvedCount: stat.UnresolvedCount,
+		FirstHeard:      stat.FirstHeard,
+		LastHeard:       stat.LastHeard,
+		AliasVariants:   aliases,
 	}
 }
 
-func applyArtistMetadata(res *model.EntityInfoResult, info model.ArtistInfo) {
-	res.GlobalListeners = int(info.Listeners)
-	res.GlobalPlaycount = int(info.Playcount)
-	res.Tags = append(res.Tags, info.Tags...)
-	res.BioOrSummary = cleanWikiSummary(info.Bio)
-}
-
-func applyTrackMetadata(res *model.EntityInfoResult, info model.TrackInfo) {
-	res.GlobalListeners = int(info.Listeners)
-	res.GlobalPlaycount = int(info.Playcount)
-	res.DurationSec = int(info.DurationMs / 1000)
-	res.Album = info.Album
-	res.Tags = append(res.Tags, info.Tags...)
-	res.BioOrSummary = cleanWikiSummary(info.Summary)
-}
-
-func applyAlbumMetadata(res *model.EntityInfoResult, info model.AlbumInfo) {
-	res.GlobalListeners = int(info.Listeners)
-	res.GlobalPlaycount = int(info.Playcount)
-	res.Tags = append(res.Tags, info.Tags...)
-	res.BioOrSummary = cleanWikiSummary(info.Summary)
-}
-
-func cleanWikiSummary(summary string) string {
-	if idx := strings.Index(summary, "<a href"); idx != -1 {
-		summary = summary[:idx]
+func filterAliases(canonical string, variants []string) []string {
+	var aliases []string
+	for _, v := range variants {
+		if !strings.EqualFold(v, canonical) {
+			aliases = append(aliases, v)
+		}
 	}
-	return strings.TrimSpace(summary)
+	return aliases
 }

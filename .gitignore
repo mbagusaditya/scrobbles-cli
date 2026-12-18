@@ -1,1 +1,11 @@
+# Environment & secrets
 .env
+
+# Binaries & build outputs
+scrobbles-*
+dist/
+
+# Local SQLite database files (opsional, hapus jika tidak pernah ada di root repo)
+*.db
+*.db-wal
+*.db-shm

@@ -3,30 +3,25 @@ package cmd
 import (
 	"fmt"
 	"strconv"
-	"strings"
 
-	"github.com/mattn/go-runewidth"
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 	"github.com/spf13/cobra"
 )
 
 var (
-	artistAliasFrom string
-	artistAliasTo   string
-
-	trackAliasArtist string
-	trackAliasFrom   string
-	trackAliasTo     string
-
 	aliasListLimit   int
 	aliasListReverse bool
 )
 
 var aliasCmd = &cobra.Command{
 	Use:   "alias",
-	Short: "Manage local artist and track title alias mappings (aliases.json)",
-	Long: `Manage artist and track title normalization rules in your local JSON file (~/.config/scrobbles/aliases.json)
-to merge duplicate statistics (e.g., Kanji vs. Romaji variants) without mutating the database.`,
+	Short: "Manage canonical artist and track title alias mappings (SQLite)",
+	Long: `Manage artist and track title normalization rules stored in SQLite (artist_aliases & track_aliases)
+to merge duplicate statistics (e.g., Kanji vs. Romaji variants) and replicate cleanly via Turso.
+
+Use 'alias import' to migrate rules from ~/.config/scrobbles/aliases.json, 'alias export' to back them up,
+and 'alias suggest' to detect candidate duplicate names from local listening history.`,
 }
 
 var aliasListCmd = &cobra.Command{
@@ -41,10 +36,11 @@ var aliasListCmd = &cobra.Command{
 
 		artistAliases := aliasSvc.ListArtistAliases()
 		trackAliases := aliasSvc.ListTrackAliases()
-		fmt.Printf("Config file: %s\n\n", aliasSvc.ConfigPath())
+		fmt.Println(ui.StatusLine("Storage", aliasSvc.ConfigPath(), ui.StatusNeutral))
+		fmt.Println()
 
 		if len(artistAliases) == 0 && len(trackAliases) == 0 {
-			fmt.Println("No alias rules registered yet.")
+			fmt.Println(ui.Empty("No alias rules registered yet."))
 			return nil
 		}
 
@@ -61,167 +57,6 @@ var aliasListCmd = &cobra.Command{
 	},
 }
 
-// --- Artist Alias Subcommands ---
-
-var aliasArtistCmd = &cobra.Command{
-	Use:   "artist",
-	Short: "Manage artist name alias rules",
-}
-
-var aliasArtistListCmd = &cobra.Command{
-	Use:   "list",
-	Short: "Display active artist alias rules",
-	Args:  cobra.NoArgs,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		aliasSvc, err := app.AliasService()
-		if err != nil {
-			return humanizeError(err)
-		}
-
-		aliases := aliasSvc.ListArtistAliases()
-		fmt.Printf("Config file: %s\n\n", aliasSvc.ConfigPath())
-		if len(aliases) == 0 {
-			fmt.Println("No artist alias rules registered yet.")
-			return nil
-		}
-		printArtistAliasSection(aliases, aliasListLimit, aliasListReverse)
-		return nil
-	},
-}
-
-var aliasArtistAddCmd = &cobra.Command{
-	Use:     "add",
-	Short:   "Add a new artist name alias rule",
-	Example: `  scrobbles alias artist add --from "トゲナシトゲアリ" --to "TOGENASHI TOGEARI"`,
-	Args:    cobra.NoArgs,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		aliasSvc, err := app.AliasService()
-		if err != nil {
-			return humanizeError(err)
-		}
-		if err := aliasSvc.AddArtistAlias(artistAliasFrom, artistAliasTo); err != nil {
-			return humanizeError(err)
-		}
-		fmt.Printf("Artist alias saved: %q -> %q\n", artistAliasFrom, artistAliasTo)
-		return nil
-	},
-}
-
-var aliasArtistRemoveCmd = &cobra.Command{
-	Use:     "remove <index>",
-	Aliases: []string{"rm", "delete"},
-	Short:   "Remove an artist alias rule by its index number from 'alias artist list'",
-	Args:    cobra.ExactArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
-		idx, err := parseAliasIndex(args[0])
-		if err != nil {
-			return err
-		}
-		aliasSvc, err := app.AliasService()
-		if err != nil {
-			return humanizeError(err)
-		}
-		removed, err := aliasSvc.RemoveArtistAlias(idx)
-		if err != nil {
-			return humanizeError(err)
-		}
-		fmt.Printf("Artist alias removed: %q -> %q\n", removed.From, removed.To)
-		return nil
-	},
-}
-
-// --- Track Alias Subcommands ---
-
-var aliasTrackCmd = &cobra.Command{
-	Use:   "track",
-	Short: "Manage track title alias rules",
-}
-
-var aliasTrackListCmd = &cobra.Command{
-	Use:   "list",
-	Short: "Display active track title alias rules",
-	Args:  cobra.NoArgs,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		aliasSvc, err := app.AliasService()
-		if err != nil {
-			return humanizeError(err)
-		}
-
-		aliases := aliasSvc.ListTrackAliases()
-		fmt.Printf("Config file: %s\n\n", aliasSvc.ConfigPath())
-		if len(aliases) == 0 {
-			fmt.Println("No track alias rules registered yet.")
-			return nil
-		}
-		printTrackAliasSection(aliases, aliasListLimit, aliasListReverse)
-		return nil
-	},
-}
-
-var aliasTrackAddCmd = &cobra.Command{
-	Use:     "add",
-	Short:   "Add a new track title alias rule",
-	Example: `  scrobbles alias track add -a "MyGO!!!!!" --from "孤壊牢 - KOKORO" --to "孤壊牢"`,
-	Args:    cobra.NoArgs,
-	RunE:    runTrackAliasAdd,
-}
-
-var aliasTrackRemoveCmd = &cobra.Command{
-	Use:     "remove <index>",
-	Aliases: []string{"rm", "delete"},
-	Short:   "Remove a track alias rule by its index number from 'alias track list'",
-	Args:    cobra.ExactArgs(1),
-	RunE:    runTrackAliasRemove,
-}
-
-// --- Hidden Legacy Track Alias Commands (Backward Compatibility) ---
-
-var legacyAliasAddCmd = &cobra.Command{
-	Use:    "add",
-	Short:  "Add a new track title alias rule (deprecated: use 'alias track add')",
-	Hidden: true,
-	Args:   cobra.NoArgs,
-	RunE:   runTrackAliasAdd,
-}
-
-var legacyAliasRemoveCmd = &cobra.Command{
-	Use:     "remove <index>",
-	Aliases: []string{"rm", "delete"},
-	Short:   "Remove a track alias rule (deprecated: use 'alias track remove')",
-	Hidden:  true,
-	Args:    cobra.ExactArgs(1),
-	RunE:    runTrackAliasRemove,
-}
-
-func runTrackAliasAdd(cmd *cobra.Command, args []string) error {
-	aliasSvc, err := app.AliasService()
-	if err != nil {
-		return humanizeError(err)
-	}
-	if err := aliasSvc.AddTrackAlias(trackAliasArtist, trackAliasFrom, trackAliasTo); err != nil {
-		return humanizeError(err)
-	}
-	fmt.Printf("Track alias saved: [%s] %q -> %q\n", trackAliasArtist, trackAliasFrom, trackAliasTo)
-	return nil
-}
-
-func runTrackAliasRemove(cmd *cobra.Command, args []string) error {
-	idx, err := parseAliasIndex(args[0])
-	if err != nil {
-		return err
-	}
-	aliasSvc, err := app.AliasService()
-	if err != nil {
-		return humanizeError(err)
-	}
-	removed, err := aliasSvc.RemoveTrackAlias(idx)
-	if err != nil {
-		return humanizeError(err)
-	}
-	fmt.Printf("Track alias removed: [%s] %q -> %q\n", removed.Artist, removed.From, removed.To)
-	return nil
-}
-
 func parseAliasIndex(raw string) (int, error) {
 	idx, err := strconv.Atoi(raw)
 	if err != nil {
@@ -232,13 +67,13 @@ func parseAliasIndex(raw string) (int, error) {
 
 func aliasSectionHeader(title string, shown, total int) string {
 	if shown < total {
-		return fmt.Sprintf("=== %s (showing %d of %d rules) ===", title, shown, total)
+		return fmt.Sprintf("%s (showing %d of %d rules)", title, shown, total)
 	}
 	unit := "rules"
 	if total == 1 {
 		unit = "rule"
 	}
-	return fmt.Sprintf("=== %s (%d %s) ===", title, total, unit)
+	return fmt.Sprintf("%s (%d %s)", title, total, unit)
 }
 
 func selectSliceIndices(total, limit int, reverse bool) []int {
@@ -256,59 +91,51 @@ func selectSliceIndices(total, limit int, reverse bool) []int {
 	return indices
 }
 
-func padVisualRight(s string, targetWidth int) string {
-	if w := runewidth.StringWidth(s); w < targetWidth {
-		return s + strings.Repeat(" ", targetWidth-w)
-	}
-	return s
-}
-
-func maxVisualWidth(indices []int, textFn func(int) string) int {
-	maxW := 0
-	for _, idx := range indices {
-		if w := runewidth.StringWidth(textFn(idx)); w > maxW {
-			maxW = w
-		}
-	}
-	return maxW
-}
-
 func printArtistAliasSection(aliases []model.ArtistAlias, limit int, reverse bool) {
 	indices := selectSliceIndices(len(aliases), limit, reverse)
-	fmt.Printf("%s\n\n", aliasSectionHeader("Artist Aliases", len(indices), len(aliases)))
+	fmt.Println(ui.SectionHeading(aliasSectionHeader("Artist Aliases", len(indices), len(aliases))))
 
 	numWidth := len(strconv.Itoa(len(aliases)))
-	fromWidth := maxVisualWidth(indices, func(i int) string { return fmt.Sprintf("%q", aliases[i].From) })
+	fromWidth := ui.MaxVisualWidth(len(indices), func(i int) string {
+		return fmt.Sprintf("%q", aliases[indices[i]].From)
+	})
 
 	for _, idx := range indices {
 		a := aliases[idx]
-		fmt.Printf("  %*d. %s  ->  %q\n", numWidth, idx+1, padVisualRight(fmt.Sprintf("%q", a.From), fromWidth), a.To)
+		quotedFrom := ui.PadRight(fmt.Sprintf("%q", a.From), fromWidth)
+		fmt.Printf("  %s %s  %s  %s\n",
+			ui.Muted.Render(fmt.Sprintf("%*d.", numWidth, idx+1)),
+			ui.Value.Render(quotedFrom),
+			ui.Muted.Render("->"),
+			ui.Highlight.Render(fmt.Sprintf("%q", a.To)),
+		)
 	}
 }
 
 func printTrackAliasSection(aliases []model.TrackAlias, limit int, reverse bool) {
 	indices := selectSliceIndices(len(aliases), limit, reverse)
-	fmt.Printf("%s\n\n", aliasSectionHeader("Track Aliases", len(indices), len(aliases)))
+	fmt.Println(ui.SectionHeading(aliasSectionHeader("Track Aliases", len(indices), len(aliases))))
 
 	numWidth := len(strconv.Itoa(len(aliases)))
-	artistWidth := maxVisualWidth(indices, func(i int) string { return fmt.Sprintf("[%s]", aliases[i].Artist) })
-	fromWidth := maxVisualWidth(indices, func(i int) string { return fmt.Sprintf("%q", aliases[i].From) })
+	artistWidth := ui.MaxVisualWidth(len(indices), func(i int) string {
+		return fmt.Sprintf("[%s]", aliases[indices[i]].Artist)
+	})
+	fromWidth := ui.MaxVisualWidth(len(indices), func(i int) string {
+		return fmt.Sprintf("%q", aliases[indices[i]].From)
+	})
 
 	for _, idx := range indices {
 		a := aliases[idx]
-		artistTag := padVisualRight(fmt.Sprintf("[%s]", a.Artist), artistWidth)
-		quotedFrom := padVisualRight(fmt.Sprintf("%q", a.From), fromWidth)
-		fmt.Printf("  %*d. %s %s  ->  %q\n", numWidth, idx+1, artistTag, quotedFrom, a.To)
+		artistTag := ui.PadRight(fmt.Sprintf("[%s]", a.Artist), artistWidth)
+		quotedFrom := ui.PadRight(fmt.Sprintf("%q", a.From), fromWidth)
+		fmt.Printf("  %s %s %s  %s  %s\n",
+			ui.Muted.Render(fmt.Sprintf("%*d.", numWidth, idx+1)),
+			ui.Label.Render(artistTag),
+			ui.Value.Render(quotedFrom),
+			ui.Muted.Render("->"),
+			ui.Highlight.Render(fmt.Sprintf("%q", a.To)),
+		)
 	}
-}
-
-func bindTrackAddFlags(c *cobra.Command) {
-	c.Flags().StringVarP(&trackAliasArtist, "artist", "a", "", "Artist name (required)")
-	c.Flags().StringVar(&trackAliasFrom, "from", "", "Variant/legacy track title to merge (required)")
-	c.Flags().StringVar(&trackAliasTo, "to", "", "Target canonical track title (required)")
-	_ = c.MarkFlagRequired("artist")
-	_ = c.MarkFlagRequired("from")
-	_ = c.MarkFlagRequired("to")
 }
 
 func init() {
@@ -317,7 +144,15 @@ func init() {
 	aliasCmd.PersistentFlags().IntVarP(&aliasListLimit, "limit", "n", 0, "Maximum number of rules to display (0 = all)")
 	aliasCmd.PersistentFlags().BoolVarP(&aliasListReverse, "reverse", "r", false, "Display rules in reverse order (newest first)")
 
-	aliasCmd.AddCommand(aliasListCmd)
+	aliasCmd.AddCommand(aliasListCmd, aliasSuggestCmd, aliasImportCmd, aliasExportCmd)
+	aliasImportCmd.Flags().StringVarP(&aliasImportFile, "file", "f", "", "Source JSON file path (default: ~/.config/scrobbles/aliases.json)")
+	aliasExportCmd.Flags().StringVarP(&aliasExportFile, "file", "f", "", "Destination JSON file path (default: ~/.config/scrobbles/aliases.json)")
+
+	aliasSuggestCmd.Flags().StringVar(&aliasSuggestType, "type", "all", "Entity type to scan: all, artist, or track")
+	aliasSuggestCmd.Flags().StringVarP(&aliasSuggestArtist, "artist", "a", "", "Filter track suggestions to a specific artist")
+	aliasSuggestCmd.Flags().IntVar(&aliasSuggestMinPlays, "min-plays", 1, "Ignore variants with fewer plays than this threshold")
+	aliasSuggestCmd.Flags().Float64Var(&aliasSuggestMinConfidence, "min-confidence", 0.75, "Minimum confidence threshold (0.0 - 1.0)")
+	aliasSuggestCmd.Flags().BoolVar(&aliasSuggestApply, "apply", false, "Interactively confirm and save suggested alias rules")
 
 	aliasCmd.AddCommand(aliasArtistCmd)
 	aliasArtistCmd.AddCommand(aliasArtistListCmd, aliasArtistAddCmd, aliasArtistRemoveCmd)

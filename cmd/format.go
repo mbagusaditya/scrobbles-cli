@@ -2,33 +2,7 @@ package cmd
 
 import (
 	"fmt"
-	"strings"
-
-	"github.com/mattn/go-runewidth"
 )
-
-func padRight(s string, width int) string {
-	visualWidth := runewidth.StringWidth(s)
-	if visualWidth >= width {
-		return s
-	}
-	return s + strings.Repeat(" ", width-visualWidth)
-}
-
-// calcColumnWidth computes the optimal visual column width across a list of strings,
-// clamped between minWidth and maxWidth.
-func calcColumnWidth(items []string, minWidth, maxWidth int) int {
-	width := minWidth
-	for _, s := range items {
-		if w := runewidth.StringWidth(s); w > width {
-			width = w
-		}
-	}
-	if width > maxWidth {
-		return maxWidth
-	}
-	return width
-}
 
 // formatNumber formats an integer with dot thousand separators (1234567 -> 1.234.567).
 func formatNumber(n int) string {

@@ -28,12 +28,12 @@ func NewReplicaService(localRepo, remoteRepo *repository.ReplicaRepository) *Rep
 	}
 }
 
-// Push uploads missing or recent scrobbles from local SQLite to Turso Cloud.
+// Push uploads missing or recent scrobbles and alias rules from local SQLite to Turso Cloud.
 func (s *ReplicaService) Push(ctx context.Context, opts model.ReplicaOptions, onProgress func(model.ReplicaProgress)) (*model.ReplicaResult, error) {
 	return s.transfer(ctx, model.DirectionPush, s.localRepo, s.remoteRepo, opts, onProgress)
 }
 
-// Pull downloads missing or recent scrobbles from Turso Cloud to local SQLite.
+// Pull downloads missing or recent scrobbles and alias rules from Turso Cloud to local SQLite.
 func (s *ReplicaService) Pull(ctx context.Context, opts model.ReplicaOptions, onProgress func(model.ReplicaProgress)) (*model.ReplicaResult, error) {
 	return s.transfer(ctx, model.DirectionPull, s.remoteRepo, s.localRepo, opts, onProgress)
 }
@@ -66,6 +66,11 @@ func (s *ReplicaService) transfer(
 	}
 
 	res := &model.ReplicaResult{Direction: dir}
+
+	// Sync alias tables first so alias-only changes replicate even when no new scrobbles exist.
+	if err := s.syncAliases(ctx, src, dst, res, onProgress); err != nil {
+		return nil, err
+	}
 
 	srcLogs, err := s.collectCandidateLogs(ctx, src, dst, opts, res, onProgress)
 	if err != nil {

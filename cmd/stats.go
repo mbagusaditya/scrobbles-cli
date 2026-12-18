@@ -10,6 +10,7 @@ import (
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
 	"github.com/mbagusaditya/scrobbles-cli/internal/period"
 	"github.com/mbagusaditya/scrobbles-cli/internal/service"
+	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 )
 
 var (
@@ -97,69 +98,105 @@ func runStats(cmd *cobra.Command, args []string) error {
 		return humanizeError(err)
 	}
 
+	fmt.Println(ui.Header("Scrobbles Statistics"))
+
 	if stats.TotalScrobbles == 0 {
-		fmt.Println("=== Scrobbles Statistics ===")
-		fmt.Printf("Period: %s\n\n", periodLabel)
-		fmt.Println("No scrobble records found for this period.")
+		fmt.Println(ui.StatusLine("Period", periodLabel, ui.StatusNeutral))
+		fmt.Println()
+		fmt.Println(ui.Empty("No scrobble records found for this period."))
 		return nil
 	}
 
 	totalHours := float64(stats.TotalDurationMs) / (1000.0 * 60.0 * 60.0)
 	totalDaysListening := totalHours / 24.0
 
-	fmt.Println("=== Scrobbles Statistics ===")
+	displayPeriod := periodLabel
 	if periodLabel == "All Time" && !stats.FirstScrobble.IsZero() {
-		fmt.Printf("Period            : All Time (%s to %s)\n\n",
+		displayPeriod = fmt.Sprintf("All Time (%s to %s)",
 			stats.FirstScrobble.Format("2006-01-02"),
 			stats.LastScrobble.Format("2006-01-02"))
-	} else {
-		fmt.Printf("Period            : %s\n\n", periodLabel)
 	}
+	fmt.Println(ui.StatusLine("Period", displayPeriod, ui.StatusNeutral))
+	fmt.Println()
 
-	fmt.Println("--- Overview ---")
-	fmt.Printf("Total Scrobbles   : %s\n", formatNumber(stats.TotalScrobbles))
+	var timeLabel, timeValue string
 	if stats.ActualDurationCount == stats.TotalScrobbles || stats.ActualDurationRatio >= 99.95 {
-		fmt.Printf("Listening Time    : %.1f Hours (%.1f Days)\n", totalHours, totalDaysListening)
+		timeLabel = "Listening Time"
+		timeValue = fmt.Sprintf("%.1f Hours (%.1f Days)", totalHours, totalDaysListening)
 	} else if stats.ActualDurationCount > 0 {
-		fmt.Printf("Listening Time    : ~%.1f Hours (~%.1f Days) [%.1f%% actual duration]\n",
+		timeLabel = "Listening Time"
+		timeValue = fmt.Sprintf("~%.1f Hours (~%.1f Days) [%.1f%% actual duration]",
 			totalHours, totalDaysListening, stats.ActualDurationRatio)
 	} else {
-		fmt.Printf("Estimated Time    : ~%.1f Hours (~%.1f Days) [est. 3.5m/track]\n",
+		timeLabel = "Estimated Time"
+		timeValue = fmt.Sprintf("~%.1f Hours (~%.1f Days) [est. 3.5m/track]",
 			totalHours, totalDaysListening)
 	}
-	fmt.Printf("Unique Tracks     : %s\n", formatNumber(stats.TotalTracks))
-	fmt.Printf("Unique Artists    : %s\n", formatNumber(stats.TotalArtists))
-	fmt.Printf("Unique Albums     : %s\n", formatNumber(stats.TotalAlbums))
+
+	overviewRows := []ui.KV{
+		{Label: "Total Scrobbles", Value: formatNumber(stats.TotalScrobbles), Highlight: true},
+		{Label: timeLabel, Value: timeValue},
+		{Label: "Unique Tracks", Value: formatNumber(stats.TotalTracks)},
+		{Label: "Unique Artists", Value: formatNumber(stats.TotalArtists)},
+		{Label: "Unique Albums", Value: formatNumber(stats.TotalAlbums)},
+	}
 	if stats.TopArtist.Count > 0 {
-		fmt.Printf("Top Artist        : %s (%s plays, %.1f%%)\n",
-			stats.TopArtist.Name, formatNumber(stats.TopArtist.Count), stats.TopArtist.SharePct)
+		overviewRows = append(overviewRows, ui.KV{
+			Label: "Top Artist",
+			Value: fmt.Sprintf("%s (%s plays, %.1f%%)",
+				stats.TopArtist.Name, formatNumber(stats.TopArtist.Count), stats.TopArtist.SharePct),
+		})
 	}
 	if stats.TopTrack.Count > 0 {
-		fmt.Printf("Top Track         : %s - %s (%s plays, %.1f%%)\n",
-			stats.TopTrack.Name, stats.TopTrack.Detail, formatNumber(stats.TopTrack.Count), stats.TopTrack.SharePct)
+		overviewRows = append(overviewRows, ui.KV{
+			Label: "Top Track",
+			Value: fmt.Sprintf("%s - %s (%s plays, %.1f%%)",
+				stats.TopTrack.Name, stats.TopTrack.Detail, formatNumber(stats.TopTrack.Count), stats.TopTrack.SharePct),
+		})
 	}
 
-	fmt.Println("\n--- Listening Habit ---")
+	fmt.Println(ui.SectionHeading("Overview"))
+	fmt.Println(ui.KeyValues(overviewRows))
+	fmt.Println()
+
+	habitRows := make([]ui.KV, 0, 6)
 	if stats.TotalDays > 1 {
 		activeRatio := (float64(stats.ActiveDays) / float64(stats.TotalDays)) * 100.0
-		fmt.Printf("Avg / Active Day  : %.1f scrobbles/day\n", stats.AvgPerDay)
-		fmt.Printf("Active Days       : %d / %d days (%.1f%%)\n", stats.ActiveDays, stats.TotalDays, activeRatio)
+		habitRows = append(habitRows,
+			ui.KV{Label: "Avg / Active Day", Value: fmt.Sprintf("%.1f scrobbles/day", stats.AvgPerDay)},
+			ui.KV{Label: "Active Days", Value: fmt.Sprintf("%d / %d days (%.1f%%)", stats.ActiveDays, stats.TotalDays, activeRatio)},
+		)
 		if stats.PeakDayDate != "" {
-			fmt.Printf("Peak Day          : %s (%s scrobbles)\n", stats.PeakDayDate, formatNumber(stats.PeakDayHits))
+			habitRows = append(habitRows, ui.KV{
+				Label: "Peak Day",
+				Value: fmt.Sprintf("%s (%s scrobbles)", stats.PeakDayDate, formatNumber(stats.PeakDayHits)),
+			})
 		}
 	} else {
 		activeHourRatio := (float64(stats.ActiveHours) / 24.0) * 100.0
-		fmt.Printf("Active Hours      : %d / 24 hours (%.1f%%)\n", stats.ActiveHours, activeHourRatio)
+		habitRows = append(habitRows, ui.KV{
+			Label: "Active Hours",
+			Value: fmt.Sprintf("%d / 24 hours (%.1f%%)", stats.ActiveHours, activeHourRatio),
+		})
 	}
-	fmt.Printf("Peak Hour         : %02d:00 - %02d:00\n", stats.PeakHour, (stats.PeakHour+1)%24)
-	fmt.Printf("Repeat Ratio      : %.1fx per track\n", stats.RepeatRatio)
+
+	habitRows = append(habitRows,
+		ui.KV{Label: "Peak Hour", Value: fmt.Sprintf("%02d:00 - %02d:00", stats.PeakHour, (stats.PeakHour+1)%24)},
+		ui.KV{Label: "Repeat Ratio", Value: fmt.Sprintf("%.1fx per track", stats.RepeatRatio)},
+	)
 	if stats.LongestSession.Plays > 0 {
-		fmt.Printf("Longest Session   : %s (%s plays, %s)\n",
-			formatSessionDuration(stats.LongestSession.DurationMs),
-			formatNumber(stats.LongestSession.Plays),
-			formatSessionWindow(stats.LongestSession.Start, stats.LongestSession.End, stats.TotalDays == 1),
-		)
+		habitRows = append(habitRows, ui.KV{
+			Label: "Longest Session",
+			Value: fmt.Sprintf("%s (%s plays, %s)",
+				formatSessionDuration(stats.LongestSession.DurationMs),
+				formatNumber(stats.LongestSession.Plays),
+				formatSessionWindow(stats.LongestSession.Start, stats.LongestSession.End, stats.TotalDays == 1),
+			),
+		})
 	}
+
+	fmt.Println(ui.SectionHeading("Listening Habit"))
+	fmt.Println(ui.KeyValues(habitRows))
 
 	if len(stats.Dayparts) > 0 {
 		renderStatsBarSection("Time of Day", stats.Dayparts, stats.TotalScrobbles, 20)
@@ -181,16 +218,16 @@ func runStats(cmd *cobra.Command, args []string) error {
 }
 
 func renderStatsBarSection(title string, buckets []model.StatsBreakdownBucket, shareTotal int, maxBarWidth int) {
-	fmt.Printf("\n--- %s ---\n", title)
+	fmt.Println()
+	fmt.Println(ui.SectionHeading(title))
 
 	maxCount := 0
-	labelWidth := 0
+	labelWidth := ui.MaxVisualWidth(len(buckets), func(i int) string {
+		return buckets[i].Label
+	})
 	for _, b := range buckets {
 		if b.Count > maxCount {
 			maxCount = b.Count
-		}
-		if len(b.Label) > labelWidth {
-			labelWidth = len(b.Label)
 		}
 	}
 
@@ -202,12 +239,16 @@ func renderStatsBarSection(title string, buckets []model.StatsBreakdownBucket, s
 				barLen = 1
 			}
 		}
-		bar := strings.Repeat("█", barLen)
+		bar := ui.Highlight.Render(strings.Repeat("█", barLen)) + strings.Repeat(" ", maxBarWidth-barLen)
+		label := ui.Label.Render(ui.PadRight(b.Label, labelWidth))
+		sep := ui.Border.Render("│")
+		countStr := ui.Value.Render(ui.PadLeft(formatNumber(b.Count), 6))
+
 		if shareTotal > 0 {
 			pct := (float64(b.Count) / float64(shareTotal)) * 100.0
-			fmt.Printf("%-*s | %-*s %6s (%4.1f%%)\n", labelWidth, b.Label, maxBarWidth, bar, formatNumber(b.Count), pct)
+			fmt.Printf("%s %s %s %s %s\n", label, sep, bar, countStr, ui.Muted.Render(fmt.Sprintf("(%4.1f%%)", pct)))
 		} else {
-			fmt.Printf("%-*s | %-*s %s\n", labelWidth, b.Label, maxBarWidth, bar, formatNumber(b.Count))
+			fmt.Printf("%s %s %s %s\n", label, sep, bar, ui.Value.Render(formatNumber(b.Count)))
 		}
 	}
 }

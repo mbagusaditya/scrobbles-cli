@@ -31,15 +31,17 @@ func NewDedupeRepository(db *sql.DB) DedupeRepository {
 func (r *sqlDedupeRepository) StreamOrderedScrobbles(ctx context.Context, fn func(rec model.DedupeRecord) error) error {
 	const query = `
 		SELECT
-			id,
-			COALESCE(track_id, ''),
-			raw_artist,
-			raw_title,
-			COALESCE(raw_album, ''),
-			played_at,
-			created_at
-		FROM scrobble_logs
-		ORDER BY played_at ASC, created_at ASC, id ASC
+			sl.id,
+			COALESCE(sl.track_id, ''),
+			COALESCE(sl.raw_artist, a.name, ''),
+			COALESCE(sl.raw_title, t.title, ''),
+			COALESCE(sl.raw_album, ''),
+			sl.played_at,
+			sl.created_at
+		FROM scrobble_logs sl
+		LEFT JOIN tracks t ON t.id = sl.track_id
+		LEFT JOIN artists a ON a.id = t.artist_id
+		ORDER BY sl.played_at ASC, sl.created_at ASC, sl.id ASC
 	`
 
 	rows, err := r.db.QueryContext(ctx, query)

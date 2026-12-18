@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
 	"github.com/mbagusaditya/scrobbles-cli/internal/repository"
@@ -277,6 +278,96 @@ func (s *ReplicaService) syncLogs(
 	}
 
 	return inserted, nil
+}
+
+// syncAliases synchronizes artist_aliases and track_aliases using natural-key diffing
+// and last-write-wins semantics based on UpdatedAt.
+func (s *ReplicaService) syncAliases(
+	ctx context.Context,
+	src *repository.ReplicaRepository,
+	dst *repository.ReplicaRepository,
+	res *model.ReplicaResult,
+	onProgress func(model.ReplicaProgress),
+) error {
+	srcArtists, err := src.ListAllArtistAliases(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to read source artist aliases: %w", err)
+	}
+	dstArtists, err := dst.ListAllArtistAliases(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to read destination artist aliases: %w", err)
+	}
+
+	dstArtistMap := make(map[model.ArtistAliasNaturalKey]model.ArtistAlias, len(dstArtists))
+	for _, a := range dstArtists {
+		key := model.ArtistAliasNaturalKey{Alias: strings.ToLower(strings.TrimSpace(a.From))}
+		dstArtistMap[key] = a
+	}
+
+	var artistToUpsert []model.ArtistAlias
+	for _, a := range srcArtists {
+		key := model.ArtistAliasNaturalKey{Alias: strings.ToLower(strings.TrimSpace(a.From))}
+		existing, exists := dstArtistMap[key]
+		if !exists || a.UpdatedAt > existing.UpdatedAt || (a.UpdatedAt == existing.UpdatedAt && a.To != existing.To) {
+			artistToUpsert = append(artistToUpsert, a)
+		}
+	}
+
+	res.ArtistAliasesProcessed = len(srcArtists)
+	if len(artistToUpsert) > 0 {
+		synced, err := dst.UpsertArtistAliasesBatch(ctx, artistToUpsert)
+		if err != nil {
+			return fmt.Errorf("failed to sync artist aliases: %w", err)
+		}
+		res.ArtistAliasesSynced = synced
+	}
+	if onProgress != nil {
+		onProgress(model.ReplicaProgress{Stage: "artist_aliases", Processed: len(srcArtists), Total: len(srcArtists)})
+	}
+
+	srcTracks, err := src.ListAllTrackAliases(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to read source track aliases: %w", err)
+	}
+	dstTracks, err := dst.ListAllTrackAliases(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to read destination track aliases: %w", err)
+	}
+
+	dstTrackMap := make(map[model.TrackAliasNaturalKey]model.TrackAlias, len(dstTracks))
+	for _, t := range dstTracks {
+		key := model.TrackAliasNaturalKey{
+			Artist: strings.ToLower(strings.TrimSpace(t.Artist)),
+			Alias:  strings.ToLower(strings.TrimSpace(t.From)),
+		}
+		dstTrackMap[key] = t
+	}
+
+	var trackToUpsert []model.TrackAlias
+	for _, t := range srcTracks {
+		key := model.TrackAliasNaturalKey{
+			Artist: strings.ToLower(strings.TrimSpace(t.Artist)),
+			Alias:  strings.ToLower(strings.TrimSpace(t.From)),
+		}
+		existing, exists := dstTrackMap[key]
+		if !exists || t.UpdatedAt > existing.UpdatedAt || (t.UpdatedAt == existing.UpdatedAt && t.To != existing.To) {
+			trackToUpsert = append(trackToUpsert, t)
+		}
+	}
+
+	res.TrackAliasesProcessed = len(srcTracks)
+	if len(trackToUpsert) > 0 {
+		synced, err := dst.UpsertTrackAliasesBatch(ctx, trackToUpsert)
+		if err != nil {
+			return fmt.Errorf("failed to sync track aliases: %w", err)
+		}
+		res.TrackAliasesSynced = synced
+	}
+	if onProgress != nil {
+		onProgress(model.ReplicaProgress{Stage: "track_aliases", Processed: len(srcTracks), Total: len(srcTracks)})
+	}
+
+	return nil
 }
 
 func keysOfSet(set map[string]struct{}) []string {

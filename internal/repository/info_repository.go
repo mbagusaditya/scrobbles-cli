@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -11,18 +12,42 @@ import (
 // EntityPlayStats holds personal listening summary metrics for an entity
 // alongside total library scrobbles in the same time period.
 type EntityPlayStats struct {
-	UserPlays    int
-	TotalLibrary int
-	FirstHeard   time.Time
-	LastHeard    time.Time
+	UserPlays       int
+	TotalLibrary    int
+	ActiveDays      int
+	ResolvedCount   int
+	UnresolvedCount int
+	FirstHeard      time.Time
+	LastHeard       time.Time
 }
 
-// InfoRepository defines personal play stats and artist discovery queries
-// for the info subcommands (track, artist, album).
+// LocalArtistMeta holds master metadata stored in the local artists table.
+type LocalArtistMeta struct {
+	MBID     string
+	ImageURL string
+}
+
+// LocalTrackMeta holds master metadata stored in the local tracks table.
+type LocalTrackMeta struct {
+	AlbumName  string
+	DurationMs int64
+	CoverURL   string
+}
+
+// LocalAlbumMeta holds master metadata discovered locally for an album.
+type LocalAlbumMeta struct {
+	CoverURL string
+}
+
+// InfoRepository defines local-only play stats, master metadata, and artist discovery
+// queries for the info subcommands (track, artist, album).
 type InfoRepository interface {
 	GetArtistPlayStats(ctx context.Context, artistVariants []string, from, to time.Time) (*EntityPlayStats, error)
 	GetTrackPlayStats(ctx context.Context, artistVariants []string, titleVariants []string, from, to time.Time) (*EntityPlayStats, error)
 	GetAlbumPlayStats(ctx context.Context, artistVariants []string, album string, from, to time.Time) (*EntityPlayStats, error)
+	GetLocalArtistMetadata(ctx context.Context, artistVariants []string) (*LocalArtistMeta, error)
+	GetLocalTrackMetadata(ctx context.Context, artistVariants []string, titleVariants []string) (*LocalTrackMeta, error)
+	GetLocalAlbumMetadata(ctx context.Context, artistVariants []string, album string) (*LocalAlbumMeta, error)
 	FindArtistsByTrackTitles(ctx context.Context, titleVariants []string) ([]string, error)
 	FindArtistsByAlbum(ctx context.Context, album string) ([]string, error)
 }
@@ -43,7 +68,7 @@ func (r *sqlInfoRepository) GetArtistPlayStats(ctx context.Context, artistVarian
 		return &EntityPlayStats{}, nil
 	}
 
-	expr, args := buildInClause("raw_artist", artistVariants)
+	expr, args := buildInClause("COALESCE(sl.raw_artist, a.name)", artistVariants)
 	return r.queryEntityStats(ctx, expr, args, from, to)
 }
 
@@ -52,12 +77,12 @@ func (r *sqlInfoRepository) GetTrackPlayStats(ctx context.Context, artistVariant
 		return &EntityPlayStats{}, nil
 	}
 
-	titleExpr, titleArgs := buildInClause("raw_title", titleVariants)
+	titleExpr, titleArgs := buildInClause("COALESCE(sl.raw_title, t.title)", titleVariants)
 	conditions := []string{titleExpr}
 	args := append([]any{}, titleArgs...)
 
 	if len(artistVariants) > 0 {
-		artistExpr, artistArgs := buildInClause("raw_artist", artistVariants)
+		artistExpr, artistArgs := buildInClause("COALESCE(sl.raw_artist, a.name)", artistVariants)
 		conditions = append(conditions, artistExpr)
 		args = append(args, artistArgs...)
 	}
@@ -66,16 +91,104 @@ func (r *sqlInfoRepository) GetTrackPlayStats(ctx context.Context, artistVariant
 }
 
 func (r *sqlInfoRepository) GetAlbumPlayStats(ctx context.Context, artistVariants []string, album string, from, to time.Time) (*EntityPlayStats, error) {
-	conditions := []string{"raw_album = ? COLLATE NOCASE"}
+	conditions := []string{"sl.raw_album = ? COLLATE NOCASE"}
 	args := []any{album}
 
 	if len(artistVariants) > 0 {
-		artistExpr, artistArgs := buildInClause("raw_artist", artistVariants)
+		artistExpr, artistArgs := buildInClause("COALESCE(sl.raw_artist, a.name)", artistVariants)
 		conditions = append(conditions, artistExpr)
 		args = append(args, artistArgs...)
 	}
 
 	return r.queryEntityStats(ctx, strings.Join(conditions, " AND "), args, from, to)
+}
+
+func (r *sqlInfoRepository) GetLocalArtistMetadata(ctx context.Context, artistVariants []string) (*LocalArtistMeta, error) {
+	if len(artistVariants) == 0 {
+		return nil, nil
+	}
+
+	expr, args := buildInClause("name", artistVariants)
+	query := fmt.Sprintf(`
+		SELECT COALESCE(mbid, ''), COALESCE(image_url, '')
+		FROM artists
+		WHERE %s
+		ORDER BY (mbid IS NOT NULL AND mbid != '') DESC, (image_url IS NOT NULL AND image_url != '') DESC
+		LIMIT 1
+	`, expr)
+
+	var meta LocalArtistMeta
+	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&meta.MBID, &meta.ImageURL); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("failed to query local artist metadata: %w", err)
+	}
+	return &meta, nil
+}
+
+func (r *sqlInfoRepository) GetLocalTrackMetadata(ctx context.Context, artistVariants []string, titleVariants []string) (*LocalTrackMeta, error) {
+	if len(titleVariants) == 0 {
+		return nil, nil
+	}
+
+	titleExpr, titleArgs := buildInClause("t.title", titleVariants)
+	conditions := []string{titleExpr}
+	args := append([]any{}, titleArgs...)
+
+	if len(artistVariants) > 0 {
+		artistExpr, artistArgs := buildInClause("a.name", artistVariants)
+		conditions = append(conditions, artistExpr)
+		args = append(args, artistArgs...)
+	}
+
+	query := fmt.Sprintf(`
+		SELECT COALESCE(t.album_name, ''), COALESCE(t.duration_ms, 0), COALESCE(t.cover_url, '')
+		FROM tracks t
+		JOIN artists a ON a.id = t.artist_id
+		WHERE %s
+		ORDER BY (t.duration_ms IS NOT NULL AND t.duration_ms > 0) DESC,
+		         (t.cover_url IS NOT NULL AND t.cover_url != '') DESC,
+		         (t.album_name IS NOT NULL AND t.album_name != '') DESC
+		LIMIT 1
+	`, strings.Join(conditions, " AND "))
+
+	var meta LocalTrackMeta
+	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&meta.AlbumName, &meta.DurationMs, &meta.CoverURL); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("failed to query local track metadata: %w", err)
+	}
+	return &meta, nil
+}
+
+func (r *sqlInfoRepository) GetLocalAlbumMetadata(ctx context.Context, artistVariants []string, album string) (*LocalAlbumMeta, error) {
+	conditions := []string{"t.album_name = ? COLLATE NOCASE"}
+	args := []any{album}
+
+	if len(artistVariants) > 0 {
+		artistExpr, artistArgs := buildInClause("a.name", artistVariants)
+		conditions = append(conditions, artistExpr)
+		args = append(args, artistArgs...)
+	}
+
+	query := fmt.Sprintf(`
+		SELECT COALESCE(t.cover_url, '')
+		FROM tracks t
+		JOIN artists a ON a.id = t.artist_id
+		WHERE %s AND t.cover_url IS NOT NULL AND t.cover_url != ''
+		LIMIT 1
+	`, strings.Join(conditions, " AND "))
+
+	var meta LocalAlbumMeta
+	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&meta.CoverURL); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("failed to query local album metadata: %w", err)
+	}
+	return &meta, nil
 }
 
 func buildInClause(column string, values []string) (string, []any) {
@@ -89,17 +202,18 @@ func buildInClause(column string, values []string) (string, []any) {
 }
 
 // queryEntityStats evaluates matchExpr once per row in a subquery, computing
-// total library scrobbles and entity metrics in a single database round-trip.
+// total library scrobbles, resolved coverage, active days, and entity timestamps
+// in a single database round-trip.
 func (r *sqlInfoRepository) queryEntityStats(ctx context.Context, matchExpr string, matchArgs []any, from, to time.Time) (*EntityPlayStats, error) {
 	var timeConds []string
 	var timeArgs []any
 
 	if !from.IsZero() {
-		timeConds = append(timeConds, "played_at >= ?")
+		timeConds = append(timeConds, "sl.played_at >= ?")
 		timeArgs = append(timeArgs, from.Unix())
 	}
 	if !to.IsZero() {
-		timeConds = append(timeConds, "played_at <= ?")
+		timeConds = append(timeConds, "sl.played_at <= ?")
 		timeArgs = append(timeArgs, to.Unix())
 	}
 
@@ -112,13 +226,18 @@ func (r *sqlInfoRepository) queryEntityStats(ctx context.Context, matchExpr stri
 		SELECT
 			COUNT(*) AS total_lib,
 			COALESCE(SUM(is_match), 0) AS user_plays,
+			COALESCE(SUM(CASE WHEN is_match = 1 AND is_resolved = 1 THEN 1 ELSE 0 END), 0) AS resolved_count,
+			COUNT(DISTINCT CASE WHEN is_match = 1 THEN date(played_at, 'unixepoch', 'localtime') END) AS active_days,
 			MIN(CASE WHEN is_match = 1 THEN played_at END) AS min_played,
 			MAX(CASE WHEN is_match = 1 THEN played_at END) AS max_played
 		FROM (
 			SELECT
-				played_at,
+				sl.played_at,
+				CASE WHEN sl.track_id IS NOT NULL THEN 1 ELSE 0 END AS is_resolved,
 				CASE WHEN %s THEN 1 ELSE 0 END AS is_match
-			FROM scrobble_logs
+			FROM scrobble_logs sl
+			LEFT JOIN tracks t ON t.id = sl.track_id
+			LEFT JOIN artists a ON a.id = t.artist_id
 			%s
 		)
 	`, matchExpr, whereClause)
@@ -127,16 +246,26 @@ func (r *sqlInfoRepository) queryEntityStats(ctx context.Context, matchExpr stri
 	args = append(args, matchArgs...)
 	args = append(args, timeArgs...)
 
-	var totalLib, userPlays int
+	var totalLib, userPlays, resolvedCount, activeDays int
 	var minPlayed, maxPlayed sql.NullInt64
 
-	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&totalLib, &userPlays, &minPlayed, &maxPlayed); err != nil {
+	if err := r.db.QueryRowContext(ctx, query, args...).Scan(
+		&totalLib,
+		&userPlays,
+		&resolvedCount,
+		&activeDays,
+		&minPlayed,
+		&maxPlayed,
+	); err != nil {
 		return nil, fmt.Errorf("failed to query entity stats: %w", err)
 	}
 
 	stats := &EntityPlayStats{
-		UserPlays:    userPlays,
-		TotalLibrary: totalLib,
+		UserPlays:       userPlays,
+		TotalLibrary:    totalLib,
+		ActiveDays:      activeDays,
+		ResolvedCount:   resolvedCount,
+		UnresolvedCount: userPlays - resolvedCount,
 	}
 	if minPlayed.Valid {
 		stats.FirstHeard = time.Unix(minPlayed.Int64, 0).Local()
@@ -153,11 +282,13 @@ func (r *sqlInfoRepository) FindArtistsByTrackTitles(ctx context.Context, titleV
 		return nil, nil
 	}
 
-	expr, args := buildInClause("raw_title", titleVariants)
+	expr, args := buildInClause("COALESCE(sl.raw_title, t.title)", titleVariants)
 	query := fmt.Sprintf(`
-		SELECT DISTINCT raw_artist
-		FROM scrobble_logs
-		WHERE %s
+		SELECT DISTINCT COALESCE(sl.raw_artist, a.name) AS artist
+		FROM scrobble_logs sl
+		LEFT JOIN tracks t ON t.id = sl.track_id
+		LEFT JOIN artists a ON a.id = t.artist_id
+		WHERE %s AND COALESCE(sl.raw_artist, a.name) IS NOT NULL
 	`, expr)
 
 	return r.queryDistinctStrings(ctx, query, args...)
@@ -165,9 +296,12 @@ func (r *sqlInfoRepository) FindArtistsByTrackTitles(ctx context.Context, titleV
 
 func (r *sqlInfoRepository) FindArtistsByAlbum(ctx context.Context, album string) ([]string, error) {
 	const query = `
-		SELECT DISTINCT raw_artist
-		FROM scrobble_logs
-		WHERE raw_album = ? COLLATE NOCASE
+		SELECT DISTINCT COALESCE(sl.raw_artist, a.name) AS artist
+		FROM scrobble_logs sl
+		LEFT JOIN tracks t ON t.id = sl.track_id
+		LEFT JOIN artists a ON a.id = t.artist_id
+		WHERE sl.raw_album = ? COLLATE NOCASE
+		  AND COALESCE(sl.raw_artist, a.name) IS NOT NULL
 	`
 	return r.queryDistinctStrings(ctx, query, album)
 }

@@ -2,10 +2,12 @@ package cmd
 
 import (
 	"fmt"
+	"strconv"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 )
 
 var latestLimit int
@@ -78,26 +80,42 @@ func runLatest(cmd *cobra.Command, targetType string) error {
 	}
 
 	if len(items) == 0 {
-		fmt.Println("No scrobble history found in the database.")
+		fmt.Println(ui.Empty("No scrobble history found in the database."))
 		return nil
 	}
 
-	fmt.Printf("=== Latest %d %ss ===\n\n", len(items), targetType)
+	fmt.Println(ui.Header(fmt.Sprintf("Latest %d %ss", len(items), targetType)))
 
-	names := make([]string, len(items))
-	for i, item := range items {
-		names[i] = item.Name
-	}
-	maxColWidth := calcColumnWidth(names, 25, 45)
-
-	for i, item := range items {
-		timeStr := item.PlayedAt.Format("2006-01-02 15:04")
+	hasDetail := false
+	for _, item := range items {
 		if item.Detail != "" {
-			fmt.Printf(" %2d.  %s  %s  by %s\n", i+1, timeStr, padRight(item.Name, maxColWidth), item.Detail)
-		} else {
-			fmt.Printf(" %2d.  %s  %s\n", i+1, timeStr, item.Name)
+			hasDetail = true
+			break
 		}
 	}
 
+	var tbl *ui.Table
+	if hasDetail {
+		tbl = ui.NewTable(
+			ui.Column{Header: "#", Align: ui.AlignRight},
+			ui.Column{Header: "Played At", Align: ui.AlignLeft},
+			ui.Column{Header: targetType, Align: ui.AlignLeft, MaxW: 45},
+			ui.Column{Header: "Artist", Align: ui.AlignLeft, MaxW: 25},
+		)
+		for i, item := range items {
+			tbl.AddRow(strconv.Itoa(i+1), item.PlayedAt.Format("2006-01-02 15:04"), item.Name, item.Detail)
+		}
+	} else {
+		tbl = ui.NewTable(
+			ui.Column{Header: "#", Align: ui.AlignRight},
+			ui.Column{Header: "Played At", Align: ui.AlignLeft},
+			ui.Column{Header: targetType, Align: ui.AlignLeft, MaxW: 45},
+		)
+		for i, item := range items {
+			tbl.AddRow(strconv.Itoa(i+1), item.PlayedAt.Format("2006-01-02 15:04"), item.Name)
+		}
+	}
+
+	fmt.Println(tbl.String())
 	return nil
 }

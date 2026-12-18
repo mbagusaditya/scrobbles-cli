@@ -19,22 +19,26 @@ type ReplicaOptions struct {
 
 // ReplicaProgress reports stage/batch progress to the CLI layer.
 type ReplicaProgress struct {
-	Stage     string // "fingerprints", "artists", "tracks", or "scrobble_logs"
+	Stage     string // "fingerprints", "artists", "tracks", "scrobble_logs", "artist_aliases", or "track_aliases"
 	Processed int
 	Total     int
 }
 
 // ReplicaResult summarizes the outcome of a push or pull execution.
 type ReplicaResult struct {
-	Direction        ReplicaDirection
-	MissingDetected  int
-	ArtistsProcessed int
-	ArtistsInserted  int
-	TracksProcessed  int
-	TracksInserted   int
-	LogsProcessed    int
-	LogsInserted     int
-	Duration         time.Duration
+	Direction              ReplicaDirection
+	MissingDetected        int
+	ArtistsProcessed       int
+	ArtistsInserted        int
+	TracksProcessed        int
+	TracksInserted         int
+	LogsProcessed          int
+	LogsInserted           int
+	ArtistAliasesProcessed int
+	ArtistAliasesSynced    int
+	TrackAliasesProcessed  int
+	TrackAliasesSynced     int
+	Duration               time.Duration
 }
 
 // ScrobbleFingerprint uniquely identifies a scrobble event across databases
@@ -47,10 +51,12 @@ type ScrobbleFingerprint struct {
 
 // DBStatsSummary holds row counts and the latest timestamp for a database instance.
 type DBStatsSummary struct {
-	ArtistsCount int
-	TracksCount  int
-	LogsCount    int
-	LatestPlayed time.Time
+	ArtistsCount       int
+	TracksCount        int
+	LogsCount          int
+	ArtistAliasesCount int
+	TrackAliasesCount  int
+	LatestPlayed       time.Time
 }
 
 // ReplicaArtist represents a master artists row for replication.
@@ -90,4 +96,15 @@ type TrackNaturalKey struct {
 	ArtistID string
 	Title    string
 	Album    string
+}
+
+// ArtistAliasNaturalKey matches artist_aliases uniquely across databases (lowercased, trimmed).
+type ArtistAliasNaturalKey struct {
+	Alias string
+}
+
+// TrackAliasNaturalKey matches track_aliases uniquely across databases (lowercased, trimmed).
+type TrackAliasNaturalKey struct {
+	Artist string
+	Alias  string
 }

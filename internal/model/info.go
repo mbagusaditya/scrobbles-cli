@@ -2,34 +2,37 @@ package model
 
 import "time"
 
-// EntityInfoResult menyimpan gabungan metadata global dan statistik lokal.
+// EntityInfoResult holds combined local master metadata and personal listening statistics.
 type EntityInfoResult struct {
-	// Metadata Entitas
-	Type   string // "Artist", "Album", atau "Track"
+	// Entity Identity
+	Type   string // "Artist", "Album", or "Track"
 	Name   string
-	Artist string // Terisi untuk Album dan Track
-	Album  string // Terisi untuk Track jika ada
+	Artist string // Populated for Album and Track
+	Album  string // Populated for Track when available
 
-	// Metadata Global (Last.fm)
-	GlobalListeners int
-	GlobalPlaycount int
-	Tags            []string
-	DurationSec     int    // Khusus Track (detik)
-	BioOrSummary    string // Ringkasan bio/deskripsi
+	// Local Master Metadata (from artists / tracks tables)
+	MBID        string
+	ImageURL    string
+	CoverURL    string
+	DurationSec int // Track duration in seconds
 
-	// Statistik Personal (Turso)
-	PeriodLabel   string
-	UserPlaycount int
-	TotalLibrary  int     // Total scrobbles di database pada periode ini
-	ShareRatio    float64 // Persentase terhadap total scrobbles
-	FirstHeard    time.Time
-	LastHeard     time.Time
+	// Personal Statistics (from scrobble_logs)
+	PeriodLabel     string
+	UserPlaycount   int
+	TotalLibrary    int     // Total scrobbles in the database within the selected period
+	ShareRatio      float64 // Percentage of total library scrobbles
+	ActiveDays      int     // Distinct local calendar days played
+	ResolvedCount   int     // Matched rows linked to tracks (track_id IS NOT NULL)
+	UnresolvedCount int     // Matched rows without a track link (track_id IS NULL)
+	FirstHeard      time.Time
+	LastHeard       time.Time
+	AliasVariants   []string // Raw alias variants merged into this entity
 }
 
-// InfoFilter menampung parameter pencarian metadata dan riwayat personal entitas.
+// InfoFilter holds query and date range parameters for local entity inspection.
 type InfoFilter struct {
 	Query  string
-	Artist string // Opsional untuk disambiguasi track/album
+	Artist string // Optional disambiguation for track/album
 	From   time.Time
 	To     time.Time
 }

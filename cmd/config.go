@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/provider"
+	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 )
 
 var configCmd = &cobra.Command{
@@ -62,10 +63,10 @@ func runConfig(cmd *cobra.Command, args []string) error {
 		if strings.Contains(strings.ToLower(key), "token") || strings.Contains(strings.ToLower(key), "key") || strings.Contains(strings.ToLower(key), "secret") {
 			displayVal = maskSecret(val)
 		}
-		fmt.Printf("Updated %s = %s\n", strings.ToLower(key), displayVal)
+		fmt.Println(ui.StatusLine("Updated "+strings.ToLower(key), displayVal, ui.StatusSuccess))
 
 		if strings.EqualFold(key, "source") && strings.EqualFold(val, provider.SourceLastFM) {
-			fmt.Println("Note: Last.fm user.getRecentTracks requires an active Last.fm Pro subscription (API error 33 otherwise).")
+			fmt.Println(ui.Tip("Last.fm user.getRecentTracks requires an active Last.fm Pro subscription (API error 33 otherwise)."))
 		}
 	}
 
@@ -73,28 +74,44 @@ func runConfig(cmd *cobra.Command, args []string) error {
 }
 
 func printActiveConfig(path, source, lbUser, lbToken, tealID, tealPDS, rockID, rockPDS, lfmUser, lfmKey string) {
-	fmt.Printf("Config File : %s\n", path)
-	fmt.Printf("Source      : %s", source)
+	sourceVal := source
 	if source == provider.SourceLastFM {
-		fmt.Print(" (Pro Only for recent tracks)")
+		sourceVal += " (Pro Only for recent tracks)"
 	}
-	fmt.Print("\n\n")
 
-	fmt.Println("[ListenBrainz]")
-	fmt.Printf("  listenbrainz.username : %s\n", valueOrUnset(lbUser))
-	fmt.Printf("  listenbrainz.token    : %s\n\n", maskSecret(lbToken))
+	fmt.Println(ui.Header("Provider Configuration"))
+	fmt.Println(ui.KeyValues([]ui.KV{
+		{Label: "Config File", Value: path},
+		{Label: "Active Source", Value: sourceVal, Highlight: true},
+	}))
 
-	fmt.Println("[teal.fm]")
-	fmt.Printf("  tealfm.identifier     : %s\n", valueOrUnset(tealID))
-	fmt.Printf("  tealfm.pds_url        : %s\n\n", valueOrDefault(tealPDS, "(auto-discover)"))
+	fmt.Println()
+	fmt.Println(ui.SectionHeading("ListenBrainz"))
+	fmt.Println(ui.KeyValues([]ui.KV{
+		{Label: "listenbrainz.username", Value: valueOrUnset(lbUser)},
+		{Label: "listenbrainz.token", Value: maskSecret(lbToken)},
+	}))
 
-	fmt.Println("[Rocksky]")
-	fmt.Printf("  rocksky.identifier    : %s\n", valueOrUnset(rockID))
-	fmt.Printf("  rocksky.pds_url       : %s\n\n", valueOrDefault(rockPDS, "(auto-discover)"))
+	fmt.Println()
+	fmt.Println(ui.SectionHeading("teal.fm"))
+	fmt.Println(ui.KeyValues([]ui.KV{
+		{Label: "tealfm.identifier", Value: valueOrUnset(tealID)},
+		{Label: "tealfm.pds_url", Value: valueOrDefault(tealPDS, "(auto-discover)")},
+	}))
 
-	fmt.Println("[Last.fm]")
-	fmt.Printf("  lastfm.username       : %s\n", valueOrUnset(lfmUser))
-	fmt.Printf("  lastfm.api_key        : %s\n", maskSecret(lfmKey))
+	fmt.Println()
+	fmt.Println(ui.SectionHeading("Rocksky"))
+	fmt.Println(ui.KeyValues([]ui.KV{
+		{Label: "rocksky.identifier", Value: valueOrUnset(rockID)},
+		{Label: "rocksky.pds_url", Value: valueOrDefault(rockPDS, "(auto-discover)")},
+	}))
+
+	fmt.Println()
+	fmt.Println(ui.SectionHeading("Last.fm"))
+	fmt.Println(ui.KeyValues([]ui.KV{
+		{Label: "lastfm.username", Value: valueOrUnset(lfmUser)},
+		{Label: "lastfm.api_key", Value: maskSecret(lfmKey)},
+	}))
 }
 
 func valueOrUnset(v string) string {

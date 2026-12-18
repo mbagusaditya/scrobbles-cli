@@ -34,12 +34,16 @@ func (r *ReplicaRepository) GetSummary(ctx context.Context) (model.DBStatsSummar
 			(SELECT COUNT(*) FROM artists),
 			(SELECT COUNT(*) FROM tracks),
 			(SELECT COUNT(*) FROM scrobble_logs),
+			(SELECT COUNT(*) FROM artist_aliases),
+			(SELECT COUNT(*) FROM track_aliases),
 			(SELECT MAX(played_at) FROM scrobble_logs)
 	`
 	if err := r.db.QueryRowContext(ctx, query).Scan(
 		&sum.ArtistsCount,
 		&sum.TracksCount,
 		&sum.LogsCount,
+		&sum.ArtistAliasesCount,
+		&sum.TrackAliasesCount,
 		&maxPlayed,
 	); err != nil {
 		return sum, err

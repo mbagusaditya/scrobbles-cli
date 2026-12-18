@@ -10,13 +10,13 @@ import (
 
 // LibraryRepository defines queries for browsing unique catalog entities (artists, albums, tracks).
 type LibraryRepository interface {
-	// FetchAllArtistCounts retrieves unpaginated raw artist play counts so artist alias variants
+	// FetchAllArtistCounts retrieves unpaginated artist play counts so artist alias variants
 	// can be merged in the service layer.
 	FetchAllArtistCounts(ctx context.Context) ([]model.LibraryItem, error)
-	// FetchAllAlbumCounts retrieves unpaginated raw (album, artist) play counts so artist alias variants
+	// FetchAllAlbumCounts retrieves unpaginated (album, artist) play counts so artist alias variants
 	// can be merged in the service layer.
 	FetchAllAlbumCounts(ctx context.Context) ([]model.LibraryItem, error)
-	// FetchAllTrackCounts retrieves unpaginated raw (title, artist, play_count) rows
+	// FetchAllTrackCounts retrieves unpaginated (title, artist, play_count) rows
 	// so alias variants can be merged in the service layer.
 	FetchAllTrackCounts(ctx context.Context) ([]model.LibraryItem, error)
 }
@@ -34,10 +34,12 @@ func NewLibraryRepository(db *sql.DB) LibraryRepository {
 
 func (r *sqlLibraryRepository) FetchAllArtistCounts(ctx context.Context) ([]model.LibraryItem, error) {
 	const query = `
-		SELECT MIN(TRIM(raw_artist)), COUNT(*) AS play_count
-		FROM scrobble_logs
-		WHERE TRIM(raw_artist) != ''
-		GROUP BY LOWER(TRIM(raw_artist))
+		SELECT MIN(TRIM(COALESCE(sl.raw_artist, a.name, ''))), COUNT(*) AS play_count
+		FROM scrobble_logs sl
+		LEFT JOIN tracks t ON t.id = sl.track_id
+		LEFT JOIN artists a ON a.id = t.artist_id
+		WHERE TRIM(COALESCE(sl.raw_artist, a.name, '')) != ''
+		GROUP BY LOWER(TRIM(COALESCE(sl.raw_artist, a.name, '')))
 	`
 	rows, err := r.db.QueryContext(ctx, query)
 	if err != nil {
@@ -62,20 +64,27 @@ func (r *sqlLibraryRepository) FetchAllArtistCounts(ctx context.Context) ([]mode
 
 func (r *sqlLibraryRepository) FetchAllAlbumCounts(ctx context.Context) ([]model.LibraryItem, error) {
 	const query = `
-		SELECT MIN(TRIM(raw_album)), MIN(TRIM(raw_artist)), COUNT(*) AS play_count
-		FROM scrobble_logs
-		WHERE raw_album IS NOT NULL AND TRIM(raw_album) != ''
-		GROUP BY LOWER(TRIM(raw_album)), LOWER(TRIM(raw_artist))
+		SELECT MIN(TRIM(sl.raw_album)), MIN(TRIM(COALESCE(sl.raw_artist, a.name, ''))), COUNT(*) AS play_count
+		FROM scrobble_logs sl
+		LEFT JOIN tracks t ON t.id = sl.track_id
+		LEFT JOIN artists a ON a.id = t.artist_id
+		WHERE sl.raw_album IS NOT NULL AND TRIM(sl.raw_album) != ''
+		GROUP BY LOWER(TRIM(sl.raw_album)), LOWER(TRIM(COALESCE(sl.raw_artist, a.name, '')))
 	`
 	return r.scanTrackOrAlbumRows(ctx, query)
 }
 
 func (r *sqlLibraryRepository) FetchAllTrackCounts(ctx context.Context) ([]model.LibraryItem, error) {
 	const query = `
-		SELECT MIN(TRIM(raw_title)), MIN(TRIM(raw_artist)), COUNT(*) AS play_count
-		FROM scrobble_logs
-		WHERE TRIM(raw_title) != ''
-		GROUP BY LOWER(TRIM(raw_title)), LOWER(TRIM(raw_artist))
+		SELECT
+			MIN(TRIM(COALESCE(sl.raw_title, t.title, ''))),
+			MIN(TRIM(COALESCE(sl.raw_artist, a.name, ''))),
+			COUNT(*) AS play_count
+		FROM scrobble_logs sl
+		LEFT JOIN tracks t ON t.id = sl.track_id
+		LEFT JOIN artists a ON a.id = t.artist_id
+		WHERE TRIM(COALESCE(sl.raw_title, t.title, '')) != ''
+		GROUP BY LOWER(TRIM(COALESCE(sl.raw_title, t.title, ''))), LOWER(TRIM(COALESCE(sl.raw_artist, a.name, '')))
 	`
 	return r.scanTrackOrAlbumRows(ctx, query)
 }

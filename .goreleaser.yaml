@@ -1,0 +1,64 @@
+version: 2
+
+project_name: scrobbles-cli
+
+before:
+    hooks:
+        - go mod tidy
+
+builds:
+    - id: scrobbles
+      main: .
+      binary: scrobbles
+      env:
+          - CGO_ENABLED=0
+      goos:
+          - linux
+          - darwin
+          - windows
+      goarch:
+          - amd64
+          - arm64
+      ignore:
+          - goos: windows
+            goarch: arm64
+      flags:
+          - -trimpath
+      ldflags:
+          - -s -w
+          - -X 'github.com/mbagusaditya/scrobbles-cli/cmd.Version={{.Tag}}'
+          - -X 'github.com/mbagusaditya/scrobbles-cli/cmd.GitCommit={{.ShortCommit}}'
+          - -X 'github.com/mbagusaditya/scrobbles-cli/cmd.BuildDate={{.Date}}'
+
+archives:
+    - id: default
+      formats:
+          - tar.gz
+      format_overrides:
+          - goos: windows
+            formats:
+                - zip
+      name_template: "scrobbles-cli_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+      files:
+          - README.md
+          - LICENSE*
+
+checksum:
+    name_template: "checksums.txt"
+    algorithm: sha256
+
+changelog:
+    sort: asc
+    filters:
+        exclude:
+            - "^docs:"
+            - "^test:"
+            - "^chore:"
+            - "^style:"
+
+release:
+    github:
+        owner: mbagusaditya
+        name: scrobbles-cli
+    draft: false
+    prerelease: auto

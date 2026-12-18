@@ -1,19 +1,20 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/config"
 )
 
-// Driver mendefinisikan antarmuka standar untuk setiap implementasi database spesifik.
+// Driver defines the standard interface for each database driver implementation.
 type Driver interface {
 	Name() string
 	Open() (*sql.DB, error)
 }
 
-// OpenLocal membuka koneksi database SQLite lokal dan memastikan skema tabel tersedia.
+// OpenLocal opens the local SQLite database and runs pending forward-only schema migrations.
 func OpenLocal(cfg *config.Config) (*sql.DB, error) {
 	driver := NewSQLiteDriver(cfg.LocalDBPath)
 	database, err := driver.Open()
@@ -21,15 +22,15 @@ func OpenLocal(cfg *config.Config) (*sql.DB, error) {
 		return nil, err
 	}
 
-	if err := EnsureSchema(database); err != nil {
+	if err := Migrate(context.Background(), database); err != nil {
 		_ = database.Close()
-		return nil, fmt.Errorf("gagal inisialisasi skema SQLite lokal: %w", err)
+		return nil, fmt.Errorf("failed to migrate local SQLite schema: %w", err)
 	}
 
 	return database, nil
 }
 
-// OpenRemote memvalidasi kredensial Turso lalu membuka koneksi ke Turso Cloud.
+// OpenRemote validates Turso credentials, opens the remote connection, and ensures v3 schema compatibility.
 func OpenRemote(cfg *config.Config) (*sql.DB, error) {
 	if err := cfg.ValidateRemote(); err != nil {
 		return nil, err
@@ -39,6 +40,11 @@ func OpenRemote(cfg *config.Config) (*sql.DB, error) {
 	database, err := driver.Open()
 	if err != nil {
 		return nil, err
+	}
+
+	if err := EnsureRemoteSchema(context.Background(), database); err != nil {
+		_ = database.Close()
+		return nil, fmt.Errorf("failed to migrate remote Turso schema: %w", err)
 	}
 
 	return database, nil

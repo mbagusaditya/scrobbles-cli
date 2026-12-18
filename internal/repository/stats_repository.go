@@ -36,11 +36,11 @@ func (r *sqlStatsRepository) StreamScrobbleRows(ctx context.Context, from, to ti
 	var args []any
 
 	if !from.IsZero() {
-		conditions = append(conditions, "played_at >= ?")
+		conditions = append(conditions, "sl.played_at >= ?")
 		args = append(args, from.Unix())
 	}
 	if !to.IsZero() {
-		conditions = append(conditions, "played_at <= ?")
+		conditions = append(conditions, "sl.played_at <= ?")
 		args = append(args, to.Unix())
 	}
 
@@ -50,10 +50,16 @@ func (r *sqlStatsRepository) StreamScrobbleRows(ctx context.Context, from, to ti
 	}
 
 	query := fmt.Sprintf(`
-		SELECT raw_artist, COALESCE(raw_album, ''), raw_title, played_at
-		FROM scrobble_logs
+		SELECT
+			COALESCE(sl.raw_artist, a.name, ''),
+			COALESCE(sl.raw_album, ''),
+			COALESCE(sl.raw_title, t.title, ''),
+			sl.played_at
+		FROM scrobble_logs sl
+		LEFT JOIN tracks t ON t.id = sl.track_id
+		LEFT JOIN artists a ON a.id = t.artist_id
 		%s
-		ORDER BY played_at ASC
+		ORDER BY sl.played_at ASC
 	`, whereClause)
 
 	rows, err := r.db.QueryContext(ctx, query, args...)
