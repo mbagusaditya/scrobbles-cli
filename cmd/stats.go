@@ -26,6 +26,7 @@ var (
 	statsLastMonth bool
 	statsLastYear  bool
 	statsBy        string
+	statsCompare   bool
 )
 
 var statsCmd = &cobra.Command{
@@ -36,7 +37,7 @@ top entity concentration, listening habits (active hours/days, peak day/hour, re
 daypart and day-of-week rhythms, and a visual time-series breakdown.
 Supports --date builder (e.g., --date 2026-05, --date "2026-05-01 +5d", or --date 2026-05-01+5d),
 --from/--to ranges, relative presets (--day, --week, --month, --year, --yesterday, --last-week, --last-month, --last-year),
-and custom breakdown grouping via --by (hour, day, week, month, year).
+period-over-period comparison via --compare, and custom breakdown grouping via --by (hour, day, week, month, year).
 Without flags, statistics are calculated across all-time history.`,
 	Args: cobra.NoArgs,
 	RunE: runStats,
@@ -57,6 +58,7 @@ func init() {
 	statsCmd.Flags().BoolVar(&statsLastMonth, "last-month", false, "Previous calendar month statistics")
 	statsCmd.Flags().BoolVar(&statsLastYear, "last-year", false, "Previous calendar year statistics")
 	statsCmd.Flags().StringVar(&statsBy, "by", "", "Breakdown grouping interval: hour, day, week, month, or year (default: auto)")
+	statsCmd.Flags().BoolVar(&statsCompare, "compare", false, "Compare metrics against the immediately preceding equivalent period")
 }
 
 func runStats(cmd *cobra.Command, args []string) error {
@@ -84,6 +86,15 @@ func runStats(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	var prevFrom, prevTo time.Time
+	var prevLabel string
+	if statsCompare {
+		prevFrom, prevTo, prevLabel, err = period.PreviousRange(fromTime, toTime)
+		if err != nil {
+			return err
+		}
+	}
+
 	statsSvc, err := app.StatsService()
 	if err != nil {
 		return humanizeError(err)
@@ -98,10 +109,25 @@ func runStats(cmd *cobra.Command, args []string) error {
 		return humanizeError(err)
 	}
 
+	var prevStats *model.StatsResult
+	if statsCompare {
+		prevStats, err = statsSvc.GetStats(ctx, model.StatsFilter{
+			From: prevFrom,
+			To:   prevTo,
+			By:   granularity,
+		})
+		if err != nil {
+			return humanizeError(err)
+		}
+	}
+
 	fmt.Println(ui.Header("Scrobbles Statistics"))
 
 	if stats.TotalScrobbles == 0 {
 		fmt.Println(ui.StatusLine("Period", periodLabel, ui.StatusNeutral))
+		if statsCompare {
+			fmt.Println(ui.StatusLine("Compared To", prevLabel, ui.StatusNeutral))
+		}
 		fmt.Println()
 		fmt.Println(ui.Empty("No scrobble records found for this period."))
 		return nil
@@ -117,6 +143,9 @@ func runStats(cmd *cobra.Command, args []string) error {
 			stats.LastScrobble.Format("2006-01-02"))
 	}
 	fmt.Println(ui.StatusLine("Period", displayPeriod, ui.StatusNeutral))
+	if statsCompare {
+		fmt.Println(ui.StatusLine("Compared To", prevLabel, ui.StatusNeutral))
+	}
 	fmt.Println()
 
 	var timeLabel, timeValue string
@@ -133,12 +162,25 @@ func runStats(cmd *cobra.Command, args []string) error {
 			totalHours, totalDaysListening)
 	}
 
+	scrobbleVal := formatNumber(stats.TotalScrobbles)
+	trackVal := formatNumber(stats.TotalTracks)
+	artistVal := formatNumber(stats.TotalArtists)
+	albumVal := formatNumber(stats.TotalAlbums)
+	if prevStats != nil {
+		prevHours := float64(prevStats.TotalDurationMs) / (1000.0 * 60.0 * 60.0)
+		scrobbleVal += " " + formatDeltaPct(float64(stats.TotalScrobbles), float64(prevStats.TotalScrobbles))
+		timeValue += " " + formatDeltaPct(totalHours, prevHours)
+		trackVal += " " + formatDeltaPct(float64(stats.TotalTracks), float64(prevStats.TotalTracks))
+		artistVal += " " + formatDeltaPct(float64(stats.TotalArtists), float64(prevStats.TotalArtists))
+		albumVal += " " + formatDeltaPct(float64(stats.TotalAlbums), float64(prevStats.TotalAlbums))
+	}
+
 	overviewRows := []ui.KV{
-		{Label: "Total Scrobbles", Value: formatNumber(stats.TotalScrobbles), Highlight: true},
+		{Label: "Total Scrobbles", Value: scrobbleVal, Highlight: true},
 		{Label: timeLabel, Value: timeValue},
-		{Label: "Unique Tracks", Value: formatNumber(stats.TotalTracks)},
-		{Label: "Unique Artists", Value: formatNumber(stats.TotalArtists)},
-		{Label: "Unique Albums", Value: formatNumber(stats.TotalAlbums)},
+		{Label: "Unique Tracks", Value: trackVal},
+		{Label: "Unique Artists", Value: artistVal},
+		{Label: "Unique Albums", Value: albumVal},
 	}
 	if stats.TopArtist.Count > 0 {
 		overviewRows = append(overviewRows, ui.KV{
@@ -162,8 +204,12 @@ func runStats(cmd *cobra.Command, args []string) error {
 	habitRows := make([]ui.KV, 0, 6)
 	if stats.TotalDays > 1 {
 		activeRatio := (float64(stats.ActiveDays) / float64(stats.TotalDays)) * 100.0
+		avgVal := fmt.Sprintf("%.1f scrobbles/day", stats.AvgPerDay)
+		if prevStats != nil {
+			avgVal += " " + formatDeltaPct(stats.AvgPerDay, prevStats.AvgPerDay)
+		}
 		habitRows = append(habitRows,
-			ui.KV{Label: "Avg / Active Day", Value: fmt.Sprintf("%.1f scrobbles/day", stats.AvgPerDay)},
+			ui.KV{Label: "Avg / Active Day", Value: avgVal},
 			ui.KV{Label: "Active Days", Value: fmt.Sprintf("%d / %d days (%.1f%%)", stats.ActiveDays, stats.TotalDays, activeRatio)},
 		)
 		if stats.PeakDayDate != "" {
@@ -180,9 +226,13 @@ func runStats(cmd *cobra.Command, args []string) error {
 		})
 	}
 
+	repeatVal := fmt.Sprintf("%.1fx per track", stats.RepeatRatio)
+	if prevStats != nil {
+		repeatVal += " " + formatDeltaPct(stats.RepeatRatio, prevStats.RepeatRatio)
+	}
 	habitRows = append(habitRows,
 		ui.KV{Label: "Peak Hour", Value: fmt.Sprintf("%02d:00 - %02d:00", stats.PeakHour, (stats.PeakHour+1)%24)},
-		ui.KV{Label: "Repeat Ratio", Value: fmt.Sprintf("%.1fx per track", stats.RepeatRatio)},
+		ui.KV{Label: "Repeat Ratio", Value: repeatVal},
 	)
 	if stats.LongestSession.Plays > 0 {
 		habitRows = append(habitRows, ui.KV{
@@ -215,6 +265,23 @@ func runStats(cmd *cobra.Command, args []string) error {
 	}
 
 	return nil
+}
+
+func formatDeltaPct(cur, prev float64) string {
+	if prev <= 0 {
+		if cur > 0 {
+			return ui.Success.Render("(NEW)")
+		}
+		return ui.Muted.Render("(—)")
+	}
+	pct := ((cur - prev) / prev) * 100.0
+	if pct > 0.05 {
+		return ui.Success.Render(fmt.Sprintf("(+%.1f%%)", pct))
+	}
+	if pct < -0.05 {
+		return ui.Error.Render(fmt.Sprintf("(%.1f%%)", pct))
+	}
+	return ui.Muted.Render("(0.0%)")
 }
 
 func renderStatsBarSection(title string, buckets []model.StatsBreakdownBucket, shareTotal int, maxBarWidth int) {

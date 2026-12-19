@@ -9,7 +9,10 @@ import (
 	"github.com/mbagusaditya/scrobbles-cli/internal/repository"
 )
 
-const defaultTopLimit = 10
+const (
+	defaultTopLimit     = 10
+	albumComparePoolCap = 1000
+)
 
 // TopService ranks the most-played (or least-played when reversed) tracks, artists, and albums with canonical alias merging.
 type TopService struct {
@@ -60,6 +63,85 @@ func (s *TopService) GetTopAlbums(ctx context.Context, filter model.TopFilter) (
 	return s.repo.FetchTopAlbums(ctx, filter.From, filter.To, normalizeTopLimit(filter.Limit), filter.Reverse)
 }
 
+// CompareTop enriches the current period's top list with exact rank and play counts
+// from the full previous equivalent period.
+func (s *TopService) CompareTop(
+	ctx context.Context,
+	targetType string,
+	filter model.TopFilter,
+	prevFilter model.TopFilter,
+) ([]model.TopItem, error) {
+	limit := normalizeTopLimit(filter.Limit)
+
+	var cur, prev []model.TopItem
+	var keyFn func(model.TopItem) string
+
+	switch targetType {
+	case "Artist":
+		curRaw, err := s.repo.FetchArtistCounts(ctx, filter.From, filter.To)
+		if err != nil {
+			return nil, err
+		}
+		prevRaw, err := s.repo.FetchArtistCounts(ctx, prevFilter.From, prevFilter.To)
+		if err != nil {
+			return nil, err
+		}
+		cur = s.mergeAndRankArtists(curRaw, limit, filter.Reverse)
+		prev = s.mergeAndRankArtists(prevRaw, 0, filter.Reverse)
+		keyFn = func(item model.TopItem) string {
+			return artistAliasKey(item.Name)
+		}
+
+	case "Album":
+		var err error
+		cur, err = s.repo.FetchTopAlbums(ctx, filter.From, filter.To, limit, filter.Reverse)
+		if err != nil {
+			return nil, err
+		}
+		pool := max(limit*20, albumComparePoolCap)
+		prev, err = s.repo.FetchTopAlbums(ctx, prevFilter.From, prevFilter.To, pool, filter.Reverse)
+		if err != nil {
+			return nil, err
+		}
+		keyFn = func(item model.TopItem) string {
+			return strings.ToLower(strings.TrimSpace(item.Name))
+		}
+
+	default: // Track
+		curRaw, err := s.repo.FetchTrackCounts(ctx, filter.From, filter.To)
+		if err != nil {
+			return nil, err
+		}
+		prevRaw, err := s.repo.FetchTrackCounts(ctx, prevFilter.From, prevFilter.To)
+		if err != nil {
+			return nil, err
+		}
+		cur = s.mergeAndRankTracks(curRaw, limit, filter.Reverse)
+		prev = s.mergeAndRankTracks(prevRaw, 0, filter.Reverse)
+		keyFn = func(item model.TopItem) string {
+			return aliasKey(item.Detail, item.Name)
+		}
+	}
+
+	type prevEntry struct {
+		rank  int
+		count int
+	}
+	prevMap := make(map[string]prevEntry, len(prev))
+	for i, item := range prev {
+		prevMap[keyFn(item)] = prevEntry{rank: i + 1, count: item.Count}
+	}
+
+	for i := range cur {
+		if p, ok := prevMap[keyFn(cur[i])]; ok {
+			cur[i].PrevRank = p.rank
+			cur[i].PrevCount = p.count
+		}
+	}
+
+	return cur, nil
+}
+
 func (s *TopService) mergeAndRankArtists(rawItems []model.TopItem, limit int, reverse bool) []model.TopItem {
 	mergedMap := make(map[string]*model.TopItem, len(rawItems))
 
@@ -93,7 +175,7 @@ func (s *TopService) mergeAndRankArtists(rawItems []model.TopItem, limit int, re
 		return strings.ToLower(results[i].Name) < strings.ToLower(results[j].Name)
 	})
 
-	if len(results) > limit {
+	if limit > 0 && len(results) > limit {
 		results = results[:limit]
 	}
 
@@ -136,7 +218,7 @@ func (s *TopService) mergeAndRankTracks(rawItems []model.TopItem, limit int, rev
 		return strings.ToLower(results[i].Name) < strings.ToLower(results[j].Name)
 	})
 
-	if len(results) > limit {
+	if limit > 0 && len(results) > limit {
 		results = results[:limit]
 	}
 

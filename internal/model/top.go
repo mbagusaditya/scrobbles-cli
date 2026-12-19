@@ -10,7 +10,9 @@ type TopFilter struct {
 }
 
 type TopItem struct {
-	Name   string
-	Detail string
-	Count  int
+	Name      string
+	Detail    string
+	Count     int
+	PrevRank  int // 0 indicates item was absent in the comparison period
+	PrevCount int
 }
