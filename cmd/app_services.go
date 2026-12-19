@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 
+	"github.com/mbagusaditya/scrobbles-cli/internal/model"
 	"github.com/mbagusaditya/scrobbles-cli/internal/repository"
 	"github.com/mbagusaditya/scrobbles-cli/internal/service"
 )
@@ -211,5 +212,24 @@ func (a *App) PruneService() (*service.PruneService, error) {
 			return nil, err
 		}
 		return service.NewPruneService(repository.NewPruneRepository(database)), nil
+	})
+}
+
+func (a *App) ResetService(target model.ResetTarget) (*service.ResetService, error) {
+	if target == model.ResetTargetTurso {
+		return lazyInit(&a.remoteResetSvc, func() (*service.ResetService, error) {
+			remoteDB, err := a.RemoteDB()
+			if err != nil {
+				return nil, err
+			}
+			return service.NewResetService(repository.NewResetRepository(remoteDB)), nil
+		})
+	}
+	return lazyInit(&a.localResetSvc, func() (*service.ResetService, error) {
+		database, err := a.DB()
+		if err != nil {
+			return nil, err
+		}
+		return service.NewResetService(repository.NewResetRepository(database)), nil
 	})
 }

@@ -37,6 +37,8 @@ type App struct {
 	dedupeSvc       *service.DedupeService
 	remoteDedupeSvc *service.DedupeService
 	pruneSvc        *service.PruneService
+	localResetSvc   *service.ResetService
+	remoteResetSvc  *service.ResetService
 }
 
 func NewApp() *App {
