@@ -32,7 +32,8 @@ func (r *sqlTrackRepository) FetchMissingDurations(ctx context.Context) ([]model
 		SELECT DISTINCT a.name, t.title
 		FROM tracks t
 		JOIN artists a ON t.artist_id = a.id
-		WHERE t.duration_ms IS NULL OR t.duration_ms <= 0
+		WHERE (t.duration_ms IS NULL OR t.duration_ms <= 0)
+		  AND EXISTS (SELECT 1 FROM scrobble_logs sl WHERE sl.track_id = t.id)
 		ORDER BY a.name ASC, t.title ASC
 	`
 	rows, err := r.db.QueryContext(ctx, query)

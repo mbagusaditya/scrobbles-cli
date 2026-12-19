@@ -203,3 +203,13 @@ func (a *App) RemoteDedupeService() (*service.DedupeService, error) {
 		return service.NewDedupeService(repository.NewDedupeRepository(remoteDB), aliasSvc), nil
 	})
 }
+
+func (a *App) PruneService() (*service.PruneService, error) {
+	return lazyInit(&a.pruneSvc, func() (*service.PruneService, error) {
+		database, err := a.DB()
+		if err != nil {
+			return nil, err
+		}
+		return service.NewPruneService(repository.NewPruneRepository(database)), nil
+	})
+}
