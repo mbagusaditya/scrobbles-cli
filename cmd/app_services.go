@@ -263,3 +263,13 @@ func (a *App) TrajectoryService() (*service.TrajectoryService, error) {
 		return service.NewTrajectoryService(repository.NewTrajectoryRepository(database), aliasSvc), nil
 	})
 }
+
+func (a *App) ErasService() (*service.ErasService, error) {
+	return lazyInit(&a.erasSvc, func() (*service.ErasService, error) {
+		database, aliasSvc, err := a.dbAndAlias()
+		if err != nil {
+			return nil, err
+		}
+		return service.NewErasService(repository.NewErasRepository(database), aliasSvc), nil
+	})
+}

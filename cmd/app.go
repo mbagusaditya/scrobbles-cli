@@ -44,6 +44,7 @@ type App struct {
 	dailySvc        *service.DailyService
 	overdueSvc      *service.OverdueService
 	trajectorySvc   *service.TrajectoryService
+	erasSvc         *service.ErasService
 }
 
 func NewApp() *App {
