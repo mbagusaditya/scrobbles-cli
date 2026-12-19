@@ -55,8 +55,16 @@ func (r *sqlScrobbleRepository) InsertBatch(ctx context.Context, scrobbles []*mo
 	const query = `
 		INSERT OR IGNORE INTO scrobble_logs
 			(id, track_id, raw_title, raw_artist, raw_album, played_at, created_at)
-		VALUES
-			(?, ?, ?, ?, ?, ?, ?)
+		SELECT ?, ?, ?, ?, ?, ?, ?
+		WHERE NOT EXISTS (
+			SELECT 1
+			FROM scrobble_logs sl
+			LEFT JOIN tracks t ON t.id = sl.track_id
+			LEFT JOIN artists a ON a.id = t.artist_id
+			WHERE sl.played_at = ?
+			  AND LOWER(TRIM(COALESCE(sl.raw_artist, a.name, ''))) = LOWER(TRIM(?))
+			  AND LOWER(TRIM(COALESCE(sl.raw_title, t.title, ''))) = LOWER(TRIM(?))
+		)
 	`
 	stmt, err := tx.PrepareContext(ctx, query)
 	if err != nil {
@@ -65,14 +73,18 @@ func (r *sqlScrobbleRepository) InsertBatch(ctx context.Context, scrobbles []*mo
 	defer stmt.Close()
 
 	for _, sc := range scrobbles {
+		playedUnix := sc.PlayedAt.Unix()
 		res, execErr := stmt.ExecContext(ctx,
 			sc.ID,
 			sc.TrackID,
 			sc.RawTitle,
 			sc.RawArtist,
 			sc.RawAlbum,
-			sc.PlayedAt.Unix(),
+			playedUnix,
 			sc.CreatedAt.Unix(),
+			playedUnix,
+			sc.RawArtist,
+			sc.RawTitle,
 		)
 		if execErr != nil {
 			return 0, 0, fmt.Errorf("gagal insert scrobble %q by %q: %w", sc.RawTitle, sc.RawArtist, execErr)
