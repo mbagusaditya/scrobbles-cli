@@ -41,6 +41,8 @@ type App struct {
 	localResetSvc   *service.ResetService
 	remoteResetSvc  *service.ResetService
 	durationSvc     *service.DurationService
+	dailySvc        *service.DailyService
+	overdueSvc      *service.OverdueService
 }
 
 func NewApp() *App {

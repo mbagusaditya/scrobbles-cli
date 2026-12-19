@@ -233,3 +233,23 @@ func (a *App) ResetService(target model.ResetTarget) (*service.ResetService, err
 		return service.NewResetService(repository.NewResetRepository(database)), nil
 	})
 }
+
+func (a *App) DailyService() (*service.DailyService, error) {
+	return lazyInit(&a.dailySvc, func() (*service.DailyService, error) {
+		database, aliasSvc, err := a.dbAndAlias()
+		if err != nil {
+			return nil, err
+		}
+		return service.NewDailyService(repository.NewDailyRepository(database), aliasSvc), nil
+	})
+}
+
+func (a *App) OverdueService() (*service.OverdueService, error) {
+	return lazyInit(&a.overdueSvc, func() (*service.OverdueService, error) {
+		database, aliasSvc, err := a.dbAndAlias()
+		if err != nil {
+			return nil, err
+		}
+		return service.NewOverdueService(repository.NewOverdueRepository(database), aliasSvc), nil
+	})
+}
