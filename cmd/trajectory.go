@@ -1,0 +1,253 @@
+package cmd
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/service"
+	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
+)
+
+var (
+	trajectoryBy     string
+	trajectoryArtist string
+	trajectoryDate   string
+)
+
+var trajectoryCmd = &cobra.Command{
+	Use:   "trajectory <artist|track> <name>",
+	Short: "Analyze listening lifecycle and momentum for an artist or track",
+	Long: `Show discovery date, peak period, longest daily streak, momentum status
+(Rising, Peak, Cooling Down, Resurging, Dormant), and a timeline bar chart
+for a single artist or track. Uses fuzzy matching suggestions when no exact
+match is found. Use --date YYYY-MM-DD to inspect momentum as of a past date.`,
+}
+
+var trajectoryArtistCmd = &cobra.Command{
+	Use:   "artist <name>",
+	Short: "Show lifecycle trajectory for an artist",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runTrajectory(cmd, model.TrajectoryTargetArtist, args[0], "")
+	},
+}
+
+var trajectoryTrackCmd = &cobra.Command{
+	Use:   "track <title>",
+	Short: "Show lifecycle trajectory for a track",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runTrajectory(cmd, model.TrajectoryTargetTrack, args[0], trajectoryArtist)
+	},
+}
+
+func init() {
+	rootCmd.AddCommand(trajectoryCmd)
+	trajectoryCmd.AddCommand(trajectoryArtistCmd)
+	trajectoryCmd.AddCommand(trajectoryTrackCmd)
+
+	trajectoryCmd.PersistentFlags().StringVar(&trajectoryBy, "by", "month", "Timeline granularity (month or week)")
+	trajectoryCmd.PersistentFlags().StringVar(&trajectoryDate, "date", "", "Analyze history as of this date (format: YYYY-MM-DD)")
+	trajectoryTrackCmd.Flags().StringVar(&trajectoryArtist, "artist", "", "Disambiguate track by artist name")
+}
+
+func runTrajectory(cmd *cobra.Command, target model.TrajectoryTarget, query, artistHint string) error {
+	gran := model.TrajectoryGranularity(strings.ToLower(strings.TrimSpace(trajectoryBy)))
+	if gran != model.TrajectoryByMonth && gran != model.TrajectoryByWeek {
+		return fmt.Errorf("invalid --by value %q (expected month or week)", trajectoryBy)
+	}
+
+	var asOf time.Time
+	rawDate := strings.TrimSpace(trajectoryDate)
+	if rawDate != "" {
+		parsed, err := time.ParseInLocation("2006-01-02", rawDate, time.Local)
+		if err != nil {
+			return fmt.Errorf("invalid --date %q (expected YYYY-MM-DD)", trajectoryDate)
+		}
+		asOf = time.Date(parsed.Year(), parsed.Month(), parsed.Day(), 23, 59, 59, 999999999, time.Local)
+	}
+
+	svc, err := app.TrajectoryService()
+	if err != nil {
+		return humanizeError(err)
+	}
+
+	res, err := svc.GetTrajectory(cmd.Context(), model.TrajectoryFilter{
+		Target:      target,
+		Query:       query,
+		ArtistHint:  artistHint,
+		Granularity: gran,
+		AsOf:        asOf,
+		Now:         time.Now(),
+	})
+	if err != nil {
+		return humanizeError(err)
+	}
+
+	if len(res.Ambiguous) > 0 {
+		fmt.Println(ui.Warning.Render(fmt.Sprintf("Ambiguous track title %q — found across multiple artists:", query)))
+		fmt.Println()
+		tbl := ui.NewTable(
+			ui.Column{Header: "Title", Align: ui.AlignLeft},
+			ui.Column{Header: "Artist", Align: ui.AlignLeft},
+		)
+		for _, a := range res.Ambiguous {
+			tbl.AddRow(a.Name, a.Detail)
+		}
+		fmt.Println(tbl.String())
+		fmt.Println()
+		fmt.Println(ui.Tip("Re-run with --artist \"<name>\" to disambiguate."))
+		return nil
+	}
+
+	if !res.Found {
+		kind := "artist"
+		if target == model.TrajectoryTargetTrack {
+			kind = "track"
+		}
+		msg := fmt.Sprintf("No exact match found for %s %q.", kind, query)
+		if !res.AsOf.IsZero() {
+			msg = fmt.Sprintf("No exact match found for %s %q (as of %s).", kind, query, res.AsOf.Format("2006-01-02"))
+		}
+		fmt.Println(ui.Error.Render(msg))
+		if len(res.Suggestions) > 0 {
+			fmt.Println()
+			fmt.Println(ui.SectionHeading("Did you mean"))
+			for _, s := range res.Suggestions {
+				if s.Detail != "" {
+					fmt.Printf("  - %s by %s\n", ui.Highlight.Render(s.Name), ui.Value.Render(s.Detail))
+				} else {
+					fmt.Printf("  - %s\n", ui.Highlight.Render(s.Name))
+				}
+			}
+		}
+		return nil
+	}
+
+	heading := res.Name
+	if res.Detail != "" {
+		heading = fmt.Sprintf("%s — %s", res.Name, res.Detail)
+	}
+	if !res.AsOf.IsZero() {
+		heading = fmt.Sprintf("%s (as of %s)", heading, res.AsOf.Format("2006-01-02"))
+	}
+	fmt.Println(ui.Header(fmt.Sprintf("Trajectory: %s", heading)))
+
+	streakText := fmt.Sprintf("%d day", res.LongestStreakDays)
+	if res.LongestStreakDays != 1 {
+		streakText += "s"
+	}
+	if res.LongestStreakDays > 0 {
+		streakText += fmt.Sprintf(" (%s to %s)", res.StreakStart.Format("2006-01-02"), res.StreakEnd.Format("2006-01-02"))
+	}
+
+	var lastPlayedText string
+	switch res.DaysSinceLast {
+	case 0:
+		if !res.AsOf.IsZero() {
+			lastPlayedText = fmt.Sprintf("%s (same day)", res.LastPlay.Format("2006-01-02"))
+		} else {
+			lastPlayedText = fmt.Sprintf("%s (today)", res.LastPlay.Format("2006-01-02"))
+		}
+	case 1:
+		lastPlayedText = fmt.Sprintf("%s (1 day ago)", res.LastPlay.Format("2006-01-02"))
+	default:
+		lastPlayedText = fmt.Sprintf("%s (%s days ago)", res.LastPlay.Format("2006-01-02"), formatNumber(res.DaysSinceLast))
+	}
+
+	statusKind := ui.StatusNeutral
+	switch res.Status {
+	case model.StatusRising, model.StatusPeak:
+		statusKind = ui.StatusSuccess
+	case model.StatusResurging, model.StatusCoolingDown:
+		statusKind = ui.StatusWarning
+	}
+
+	rows := []ui.KV{
+		{Label: "Total Plays", Value: formatNumber(res.TotalPlays), Highlight: true},
+		{Label: "First Played", Value: res.FirstPlay.Format("2006-01-02")},
+		{Label: "Last Played", Value: lastPlayedText},
+		{Label: "Peak Period", Value: fmt.Sprintf("%s (%s plays)", res.PeakLabel, formatNumber(res.PeakPlays))},
+		{Label: "Longest Streak", Value: streakText},
+		{Label: "Last 30d / Prev 30d", Value: fmt.Sprintf("%s / %s plays", formatNumber(res.Last30Plays), formatNumber(res.Prev30Plays))},
+	}
+
+	fmt.Println(ui.SectionHeading("Lifecycle Summary"))
+	fmt.Println(ui.KeyValues(rows))
+
+	maxLabel := ui.MaxVisualWidth(len(rows), func(i int) string {
+		return rows[i].Label
+	})
+	statusText := fmt.Sprintf("%s (%s)", res.Status, formatMomentumReason(res))
+	styledStatus := ui.Value.Render(statusText)
+	switch statusKind {
+	case ui.StatusSuccess:
+		styledStatus = ui.Success.Render(statusText)
+	case ui.StatusWarning:
+		styledStatus = ui.Warning.Render(statusText)
+	case ui.StatusError:
+		styledStatus = ui.Error.Render(statusText)
+	}
+	fmt.Println(ui.Label.Render(ui.PadRight("Momentum", maxLabel)) + ui.Muted.Render(" : ") + styledStatus)
+	fmt.Println()
+
+	title := "Monthly Timeline"
+	if res.Granularity == model.TrajectoryByWeek {
+		title = "Weekly Timeline"
+	}
+	fmt.Println(ui.SectionHeading(title))
+
+	maxPlays := 0
+	for _, b := range res.Buckets {
+		if b.Plays > maxPlays {
+			maxPlays = b.Plays
+		}
+	}
+
+	const barMaxWidth = 24
+	for _, b := range res.Buckets {
+		barLen := 0
+		if maxPlays > 0 && b.Plays > 0 {
+			barLen = (b.Plays * barMaxWidth) / maxPlays
+			if barLen == 0 {
+				barLen = 1
+			}
+		}
+		bar := ui.Highlight.Render(strings.Repeat("█", barLen)) + strings.Repeat(" ", barMaxWidth-barLen)
+		peakMark := ""
+		if b.Label == res.PeakLabel && b.Plays > 0 {
+			peakMark = " " + ui.BadgeTag("PEAK")
+		}
+		fmt.Printf("%s │ %s %5s  (total: %s)%s\n",
+			ui.Label.Render(b.Label),
+			bar,
+			formatNumber(b.Plays),
+			formatNumber(b.Cumulative),
+			peakMark,
+		)
+	}
+
+	return nil
+}
+
+func formatMomentumReason(res *model.TrajectoryResult) string {
+	switch res.Status {
+	case model.StatusDormant:
+		return fmt.Sprintf("No plays in the last %s days", formatNumber(res.DaysSinceLast))
+	case model.StatusPeak:
+		return fmt.Sprintf("Last 30d (%s) is at or near peak month (%s)", formatNumber(res.Last30Plays), formatNumber(res.PeakMonthPlays))
+	case model.StatusResurging:
+		return fmt.Sprintf("Returned after a ≥%d-day quiet gap", service.TrajectoryResurgeGap)
+	case model.StatusRising:
+		if res.Prev30Plays == 0 {
+			return fmt.Sprintf("Active again (%s plays in last 30d)", formatNumber(res.Last30Plays))
+		}
+		return fmt.Sprintf("Last 30d (%s) is up >20%% vs prev 30d (%s)", formatNumber(res.Last30Plays), formatNumber(res.Prev30Plays))
+	default:
+		return fmt.Sprintf("Active, tapering from peak (%s in last 30d vs %s prev 30d)", formatNumber(res.Last30Plays), formatNumber(res.Prev30Plays))
+	}
+}

@@ -253,3 +253,13 @@ func (a *App) OverdueService() (*service.OverdueService, error) {
 		return service.NewOverdueService(repository.NewOverdueRepository(database), aliasSvc), nil
 	})
 }
+
+func (a *App) TrajectoryService() (*service.TrajectoryService, error) {
+	return lazyInit(&a.trajectorySvc, func() (*service.TrajectoryService, error) {
+		database, aliasSvc, err := a.dbAndAlias()
+		if err != nil {
+			return nil, err
+		}
+		return service.NewTrajectoryService(repository.NewTrajectoryRepository(database), aliasSvc), nil
+	})
+}

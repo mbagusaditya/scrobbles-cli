@@ -43,6 +43,7 @@ type App struct {
 	durationSvc     *service.DurationService
 	dailySvc        *service.DailyService
 	overdueSvc      *service.OverdueService
+	trajectorySvc   *service.TrajectoryService
 }
 
 func NewApp() *App {
