@@ -1,0 +1,188 @@
+package cmd
+
+import (
+	"fmt"
+	"strconv"
+
+	"github.com/spf13/cobra"
+
+	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/service"
+	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
+)
+
+var (
+	durListMissing bool
+	durArtist      string
+	durTrackID     string
+)
+
+var durationCmd = &cobra.Command{
+	Use:   "duration [list|set|clear]",
+	Short: "Inspect and manually manage track durations (duration_ms)",
+	Long: `View active tracks missing duration metadata, manually set track durations
+using flexible formats (mm:ss, h:mm:ss, <n>s, <n>ms), or clear duration_ms
+back to NULL so resolve --durations can fetch it again.`,
+}
+
+var durationListCmd = &cobra.Command{
+	Use:   "list",
+	Short: "List tracks with missing durations",
+	RunE:  runDurationList,
+}
+
+var durationSetCmd = &cobra.Command{
+	Use:   "set <title> <duration>",
+	Short: "Set duration_ms manually for an exact matching track title",
+	Args:  cobra.ExactArgs(2),
+	RunE:  runDurationSet,
+}
+
+var durationClearCmd = &cobra.Command{
+	Use:   "clear <title>",
+	Short: "Reset duration_ms to NULL for an exact matching track title",
+	Args:  cobra.ExactArgs(1),
+	RunE:  runDurationClear,
+}
+
+func init() {
+	rootCmd.AddCommand(durationCmd)
+	durationCmd.AddCommand(durationListCmd)
+	durationCmd.AddCommand(durationSetCmd)
+	durationCmd.AddCommand(durationClearCmd)
+
+	durationListCmd.Flags().BoolVar(&durListMissing, "missing", false, "Show active tracks with NULL or <= 0 duration_ms")
+
+	durationSetCmd.Flags().StringVar(&durArtist, "artist", "", "Disambiguate track by exact artist name")
+	durationSetCmd.Flags().StringVar(&durTrackID, "id", "", "Target track by exact UUID")
+
+	durationClearCmd.Flags().StringVar(&durArtist, "artist", "", "Disambiguate track by exact artist name")
+	durationClearCmd.Flags().StringVar(&durTrackID, "id", "", "Target track by exact UUID")
+}
+
+func runDurationList(cmd *cobra.Command, args []string) error {
+	ctx := cmd.Context()
+	svc, err := app.DurationService()
+	if err != nil {
+		return humanizeError(err)
+	}
+
+	tracks, err := svc.ListMissing(ctx)
+	if err != nil {
+		return humanizeError(err)
+	}
+
+	fmt.Println(ui.Header("Tracks Missing Duration"))
+	if len(tracks) == 0 {
+		fmt.Println(ui.Empty("All active tracks have duration metadata."))
+		return nil
+	}
+
+	tbl := ui.NewTable(
+		ui.Column{Header: "#", Align: ui.AlignRight},
+		ui.Column{Header: "ID", Align: ui.AlignLeft},
+		ui.Column{Header: "Artist", Align: ui.AlignLeft},
+		ui.Column{Header: "Title", Align: ui.AlignLeft},
+		ui.Column{Header: "Album", Align: ui.AlignLeft},
+	)
+	for i, t := range tracks {
+		album := t.AlbumName
+		if album == "" {
+			album = "-"
+		}
+		tbl.AddRow(strconv.Itoa(i+1), t.ID, t.ArtistName, t.Title, album)
+	}
+	fmt.Println(tbl.String())
+	fmt.Println()
+	fmt.Println(ui.Tip("Use: scrobbles duration set \"<title>\" <mm:ss|h:mm:ss|Ns|Nms>"))
+	return nil
+}
+
+func runDurationSet(cmd *cobra.Command, args []string) error {
+	title, rawDur := args[0], args[1]
+	ms, err := service.ParseDuration(rawDur)
+	if err != nil {
+		return humanizeError(err)
+	}
+
+	ctx := cmd.Context()
+	svc, err := app.DurationService()
+	if err != nil {
+		return humanizeError(err)
+	}
+
+	res, err := svc.Set(ctx, title, durArtist, durTrackID, ms)
+	if err != nil {
+		return humanizeError(err)
+	}
+	return renderDurationOutcome(title, res)
+}
+
+func runDurationClear(cmd *cobra.Command, args []string) error {
+	title := args[0]
+	ctx := cmd.Context()
+	svc, err := app.DurationService()
+	if err != nil {
+		return humanizeError(err)
+	}
+
+	res, err := svc.Clear(ctx, title, durArtist, durTrackID)
+	if err != nil {
+		return humanizeError(err)
+	}
+	return renderDurationOutcome(title, res)
+}
+
+func renderDurationOutcome(queryTitle string, res *model.DurationUpdateResult) error {
+	if len(res.Conflicts) > 0 {
+		fmt.Println(ui.Warning.Render(fmt.Sprintf("Ambiguous title %q (%s):", queryTitle, res.ConflictBy)))
+		fmt.Println()
+		tbl := ui.NewTable(
+			ui.Column{Header: "ID", Align: ui.AlignLeft},
+			ui.Column{Header: "Artist", Align: ui.AlignLeft},
+			ui.Column{Header: "Title", Align: ui.AlignLeft},
+			ui.Column{Header: "Album", Align: ui.AlignLeft},
+		)
+		for _, t := range res.Conflicts {
+			album := t.AlbumName
+			if album == "" {
+				album = "-"
+			}
+			tbl.AddRow(t.ID, t.ArtistName, t.Title, album)
+		}
+		fmt.Println(tbl.String())
+		fmt.Println()
+		fmt.Println(ui.Tip("Re-run with --artist \"<name>\" or --id <track_id> to apply."))
+		return nil
+	}
+
+	if res.Track.ID == "" {
+		fmt.Println(ui.Error.Render(fmt.Sprintf("No exact match found for title %q.", queryTitle)))
+		if len(res.Suggests) > 0 {
+			fmt.Println()
+			fmt.Println(ui.SectionHeading("Did you mean"))
+			for _, s := range res.Suggests {
+				fmt.Printf("  - %s by %s\n", ui.Highlight.Render(s.Title), ui.Value.Render(s.ArtistName))
+			}
+		}
+		return nil
+	}
+
+	oldLabel := "NULL"
+	if res.HadOldDur {
+		oldLabel = fmt.Sprintf("%s (%d ms)", service.FormatDuration(res.OldDurMs), res.OldDurMs)
+	}
+	newLabel := "NULL"
+	if !res.Cleared {
+		newLabel = fmt.Sprintf("%s (%d ms)", service.FormatDuration(res.NewDurMs), res.NewDurMs)
+	}
+
+	fmt.Println(ui.Success.Render(fmt.Sprintf(
+		"Updated duration for %q by %s: %s -> %s",
+		res.Track.Title,
+		res.Track.ArtistName,
+		oldLabel,
+		newLabel,
+	)))
+	return nil
+}

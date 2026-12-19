@@ -10,9 +10,11 @@ import (
 )
 
 var (
-	dbSyncFull      bool
-	dbSyncBackfill  bool
-	dbSyncBatchSize int
+	dbSyncFull             bool
+	dbSyncBackfill         bool
+	dbSyncBatchSize        int
+	dbPushWithoutDurations bool
+	dbPullWithDurations    bool
 )
 
 var dbCmd = &cobra.Command{
@@ -54,6 +56,8 @@ func init() {
 	dbCmd.PersistentFlags().BoolVar(&dbSyncFull, "full", false, "Sync full history without incremental watermark")
 	dbCmd.PersistentFlags().BoolVar(&dbSyncBackfill, "backfill", false, "Diff fingerprints across all dates and transfer only missing records")
 	dbCmd.PersistentFlags().IntVarP(&dbSyncBatchSize, "batch-size", "b", 500, "Rows per transaction batch (default 500, max 5000)")
+	dbPushCmd.Flags().BoolVar(&dbPushWithoutDurations, "without-durations", false, "Do not overwrite duration_ms on Turso Cloud")
+	dbPullCmd.Flags().BoolVar(&dbPullWithDurations, "with-durations", false, "Overwrite local duration_ms from Turso Cloud")
 }
 
 func runDBTransfer(cmd *cobra.Command, dir model.ReplicaDirection) error {
@@ -102,9 +106,11 @@ func runDBTransfer(cmd *cobra.Command, dir model.ReplicaDirection) error {
 	}
 
 	opts := model.ReplicaOptions{
-		Full:      dbSyncFull,
-		Backfill:  dbSyncBackfill,
-		BatchSize: batchSize,
+		Full:             dbSyncFull,
+		Backfill:         dbSyncBackfill,
+		BatchSize:        batchSize,
+		WithoutDurations: dbPushWithoutDurations,
+		WithDurations:    dbPullWithDurations,
 	}
 
 	var res *model.ReplicaResult
@@ -153,6 +159,14 @@ func runDBTransfer(cmd *cobra.Command, dir model.ReplicaDirection) error {
 		},
 	)
 	fmt.Println(ui.KeyValues(rows))
+
+	if dir == model.DirectionPull && res.DurationsSkipped > 0 {
+		fmt.Println()
+		fmt.Println(ui.Tip(fmt.Sprintf(
+			"Info: %s track(s) in Turso have duration values not applied locally. Re-run with --with-durations to sync them.",
+			formatNumber(res.DurationsSkipped),
+		)))
+	}
 
 	return nil
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/mbagusaditya/scrobbles-cli/internal/provider/listenbrainz"
 	"github.com/mbagusaditya/scrobbles-cli/internal/provider/rocksky"
 	"github.com/mbagusaditya/scrobbles-cli/internal/provider/tealfm"
+	"github.com/mbagusaditya/scrobbles-cli/internal/repository"
 	"github.com/mbagusaditya/scrobbles-cli/internal/service"
 )
 
@@ -39,6 +40,7 @@ type App struct {
 	pruneSvc        *service.PruneService
 	localResetSvc   *service.ResetService
 	remoteResetSvc  *service.ResetService
+	durationSvc     *service.DurationService
 }
 
 func NewApp() *App {
@@ -167,4 +169,14 @@ func (a *App) Close() error {
 		a.remoteDB = nil
 	}
 	return errors.Join(errs...)
+}
+
+func (a *App) DurationService() (*service.DurationService, error) {
+	return lazyInit(&a.durationSvc, func() (*service.DurationService, error) {
+		database, err := a.DB()
+		if err != nil {
+			return nil, err
+		}
+		return service.NewDurationService(repository.NewDurationRepository(database)), nil
+	})
 }

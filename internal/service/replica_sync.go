@@ -65,10 +65,12 @@ func (s *ReplicaService) collectBackfillLogs(
 
 func (s *ReplicaService) syncScopedMaster(
 	ctx context.Context,
+	dir model.ReplicaDirection,
 	src *repository.ReplicaRepository,
 	dst *repository.ReplicaRepository,
 	srcLogs []model.ReplicaScrobbleLog,
 	batchSize int,
+	opts model.ReplicaOptions,
 	res *model.ReplicaResult,
 	onProgress func(model.ReplicaProgress),
 ) (map[string]string, error) {
@@ -103,12 +105,16 @@ func (s *ReplicaService) syncScopedMaster(
 	res.ArtistsProcessed = len(srcArtists)
 	res.ArtistsInserted = insertedArtists
 
-	trackIDMap, insertedTracks, err := s.syncScopedTracks(ctx, dst, srcTracks, artistIDMap, batchSize, onProgress)
+	overwriteDuration := (dir == model.DirectionPush && !opts.WithoutDurations) ||
+		(dir == model.DirectionPull && opts.WithDurations)
+
+	trackIDMap, insertedTracks, skippedDurations, err := s.syncScopedTracks(ctx, dir, dst, srcTracks, artistIDMap, batchSize, overwriteDuration, onProgress)
 	if err != nil {
 		return nil, fmt.Errorf("failed to sync tracks: %w", err)
 	}
 	res.TracksProcessed = len(srcTracks)
 	res.TracksInserted = insertedTracks
+	res.DurationsSkipped = skippedDurations
 
 	return trackIDMap, nil
 }
@@ -174,15 +180,17 @@ func (s *ReplicaService) syncScopedArtists(
 
 func (s *ReplicaService) syncScopedTracks(
 	ctx context.Context,
+	dir model.ReplicaDirection,
 	dst *repository.ReplicaRepository,
 	srcTracks []model.ReplicaTrack,
 	artistIDMap map[string]string,
 	batchSize int,
+	overwriteDuration bool,
 	onProgress func(model.ReplicaProgress),
-) (map[string]string, int, error) {
+) (map[string]string, int, int, error) {
 	sourceToTarget := make(map[string]string, len(srcTracks))
 	if len(srcTracks) == 0 {
-		return sourceToTarget, 0, nil
+		return sourceToTarget, 0, 0, nil
 	}
 
 	targetArtistIDSet := make(map[string]struct{}, len(artistIDMap))
@@ -192,10 +200,11 @@ func (s *ReplicaService) syncScopedTracks(
 
 	dstTrackMap, err := dst.GetTrackNaturalMapByArtists(ctx, keysOfSet(targetArtistIDSet))
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
 
 	inserted := 0
+	skippedDurations := 0
 	total := len(srcTracks)
 
 	for i := 0; i < total; i += batchSize {
@@ -216,7 +225,10 @@ func (s *ReplicaService) syncScopedTracks(
 
 			if existingTrackID, exists := dstTrackMap[key]; exists {
 				sourceToTarget[t.ID] = existingTrackID
-				if t.HasDur || t.CoverURL != "" {
+				if dir == model.DirectionPull && !overwriteDuration && t.HasDur {
+					skippedDurations++
+				}
+				if overwriteDuration || t.CoverURL != "" {
 					t.ID = existingTrackID
 					toEnrich = append(toEnrich, t)
 				}
@@ -231,8 +243,8 @@ func (s *ReplicaService) syncScopedTracks(
 		}
 
 		if len(toInsert) > 0 || len(toEnrich) > 0 {
-			if err := dst.UpsertTracksBatch(ctx, toInsert, toEnrich); err != nil {
-				return nil, 0, err
+			if err := dst.UpsertTracksBatch(ctx, toInsert, toEnrich, overwriteDuration); err != nil {
+				return nil, 0, 0, err
 			}
 		}
 
@@ -241,7 +253,7 @@ func (s *ReplicaService) syncScopedTracks(
 		}
 	}
 
-	return sourceToTarget, inserted, nil
+	return sourceToTarget, inserted, skippedDurations, nil
 }
 
 func (s *ReplicaService) syncLogs(

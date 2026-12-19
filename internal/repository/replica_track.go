@@ -95,9 +95,8 @@ func (r *ReplicaRepository) GetTrackNaturalMapByArtists(ctx context.Context, art
 	return result, nil
 }
 
-// UpsertTracksBatch menyisipkan track baru dan memperkaya duration_ms/cover_url yang masih kosong
-// dalam satu transaksi database.
-func (r *ReplicaRepository) UpsertTracksBatch(ctx context.Context, toInsert []model.ReplicaTrack, toEnrich []model.ReplicaTrack) error {
+// UpsertTracksBatch inserts new tracks and optionally overwrites duration_ms/cover_url.
+func (r *ReplicaRepository) UpsertTracksBatch(ctx context.Context, toInsert []model.ReplicaTrack, toEnrich []model.ReplicaTrack, overwriteDuration bool) error {
 	if len(toInsert) == 0 && len(toEnrich) == 0 {
 		return nil
 	}
@@ -139,24 +138,38 @@ func (r *ReplicaRepository) UpsertTracksBatch(ctx context.Context, toInsert []mo
 	}
 
 	if len(toEnrich) > 0 {
-		enrichStmt, err := tx.PrepareContext(ctx, `
+		updateSQL := `
 			UPDATE tracks SET
-				duration_ms = COALESCE(duration_ms, ?),
 				cover_url = COALESCE(NULLIF(cover_url, ''), ?)
 			WHERE id = ?
-		`)
+		`
+		if overwriteDuration {
+			updateSQL = `
+				UPDATE tracks SET
+					duration_ms = ?,
+					cover_url = COALESCE(NULLIF(cover_url, ''), ?)
+				WHERE id = ?
+			`
+		}
+		enrichStmt, err := tx.PrepareContext(ctx, updateSQL)
 		if err != nil {
 			return err
 		}
 		defer enrichStmt.Close()
 
 		for _, t := range toEnrich {
-			var dur sql.NullInt64
-			if t.HasDur {
-				dur = sql.NullInt64{Int64: t.DurationMs, Valid: true}
-			}
-			if _, err := enrichStmt.ExecContext(ctx, dur, toNullString(t.CoverURL), t.ID); err != nil {
-				return err
+			if overwriteDuration {
+				var dur sql.NullInt64
+				if t.HasDur {
+					dur = sql.NullInt64{Int64: t.DurationMs, Valid: true}
+				}
+				if _, err := enrichStmt.ExecContext(ctx, dur, toNullString(t.CoverURL), t.ID); err != nil {
+					return err
+				}
+			} else {
+				if _, err := enrichStmt.ExecContext(ctx, toNullString(t.CoverURL), t.ID); err != nil {
+					return err
+				}
 			}
 		}
 	}

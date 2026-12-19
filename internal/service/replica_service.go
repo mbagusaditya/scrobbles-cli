@@ -83,7 +83,7 @@ func (s *ReplicaService) transfer(
 		return res, nil
 	}
 
-	trackIDMap, err := s.syncScopedMaster(ctx, src, dst, srcLogs, batchSize, res, onProgress)
+	trackIDMap, err := s.syncScopedMaster(ctx, dir, src, dst, srcLogs, batchSize, opts, res, onProgress)
 	if err != nil {
 		return nil, err
 	}

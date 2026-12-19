@@ -12,9 +12,11 @@ const (
 
 // ReplicaOptions configures database synchronization behavior.
 type ReplicaOptions struct {
-	Full      bool // Transfer all rows without watermark truncation
-	Backfill  bool // Diff fingerprints and transfer only missing records across any time range
-	BatchSize int  // Transaction batch size per stage (default 500)
+	Full             bool // Transfer all rows without watermark truncation
+	Backfill         bool // Diff fingerprints and transfer only missing records across any time range
+	BatchSize        int  // Transaction batch size per stage (default 500)
+	WithoutDurations bool // Push: skip overwriting duration_ms on Turso Cloud
+	WithDurations    bool // Pull: overwrite local duration_ms from Turso Cloud
 }
 
 // ReplicaProgress reports stage/batch progress to the CLI layer.
@@ -39,6 +41,7 @@ type ReplicaResult struct {
 	TrackAliasesProcessed  int
 	TrackAliasesSynced     int
 	Duration               time.Duration
+	DurationsSkipped       int // Pull default: count of tracks with remote duration not applied locally
 }
 
 // ScrobbleFingerprint uniquely identifies a scrobble event across databases
