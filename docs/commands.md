@@ -31,7 +31,6 @@ scrobbles sync --date 2026-05-01+5d
 
 # Sync explicit YYYY-MM-DD boundaries
 scrobbles sync --from 2026-11-01 --to 2026-11-07
-
 ```
 
 ### `scrobbles resolve`
@@ -44,7 +43,6 @@ scrobbles resolve
 
 # Fetch missing track durations from metadata providers
 scrobbles resolve --durations
-
 ```
 
 ### `scrobbles duration`
@@ -52,9 +50,16 @@ scrobbles resolve --durations
 Manually inspect or update track durations (`duration_ms`).
 
 ```bash
-scrobbles duration --help
-
+scrobbles duration list --missing
+scrobbles duration set "孤壊牢" 3:45 -a "MyGO!!!!!"
+scrobbles duration clear "孤壊牢" -a "MyGO!!!!!"
 ```
+
+| Flag             | Default | Description                                                         |
+| ---------------- | ------- | ------------------------------------------------------------------- |
+| `--missing`      | `false` | Show active tracks with NULL or `<= 0` `duration_ms` (`list` only). |
+| `-a`, `--artist` | —       | Disambiguate track by exact artist name (`set` / `clear`).          |
+| `--id`           | —       | Target track by exact UUID (`set` / `clear`).                       |
 
 ### `scrobbles dedupe`
 
@@ -64,10 +69,19 @@ Detect and remove duplicate scrobble logs caused by cross-provider timestamp dri
 # Preview duplicates within a 30s window (dry-run)
 scrobbles dedupe
 
+# Limit previewed duplicate groups
+scrobbles dedupe -n 10
+
 # Remove detected duplicates permanently
 scrobbles dedupe --apply --window 45s
-
 ```
+
+| Flag            | Default | Description                                                                 |
+| --------------- | ------- | --------------------------------------------------------------------------- |
+| `--window`      | `30s`   | Max time difference between plays to treat as duplicate (`0s`, `15s`, etc). |
+| `--apply`       | `false` | Delete detected duplicate rows (default is dry-run).                        |
+| `--remote`      | `false` | Run deduplication directly against Turso Cloud instead of local SQLite.     |
+| `-n`, `--limit` | `25`    | Max duplicate groups to preview in output (`0` for all).                    |
 
 ### `scrobbles alias`
 
@@ -86,7 +100,6 @@ scrobbles alias track remove 1
 
 # List all configured artist and track aliases together
 scrobbles alias list
-
 ```
 
 ---
@@ -107,7 +120,6 @@ scrobbles stats --last-month
 scrobbles stats --year --by week
 scrobbles stats --date "2026-12 -3m" --by month
 scrobbles stats --month --compare
-
 ```
 
 ### `scrobbles top`
@@ -119,7 +131,6 @@ scrobbles top track --limit 15
 scrobbles top artist --yesterday
 scrobbles top album --date "2026-05 -3m"
 scrobbles top track --month --compare
-
 ```
 
 ### `scrobbles latest`
@@ -130,7 +141,6 @@ Show the most recently played unique tracks, artists, or albums.
 scrobbles latest track
 scrobbles latest artist
 scrobbles latest album
-
 ```
 
 ### `scrobbles milestone`
@@ -147,7 +157,6 @@ scrobbles milestone --at 25000
 # Rank tracks or artists landing most often on milestones
 scrobbles milestone top track --step 100 --limit 10
 scrobbles milestone top artist --step 100 --min 20000 --max 27000
-
 ```
 
 ### `scrobbles daily`
@@ -156,7 +165,6 @@ scrobbles milestone top artist --step 100 --min 20000 --max 27000
 
 ```bash
 scrobbles daily
-
 ```
 
 ### `scrobbles overdue`
@@ -165,7 +173,6 @@ Surface forgotten favorites (frequently played tracks/artists you haven't listen
 
 ```bash
 scrobbles overdue
-
 ```
 
 ### `scrobbles trajectory`
@@ -175,17 +182,16 @@ Analyze listening lifecycle, discovery date, peak period, longest daily streak, 
 ```bash
 scrobbles trajectory artist "MyGO!!!!!"
 scrobbles trajectory track "孤壊牢"
-scrobbles trajectory track "孤壊牢" --artist "MyGO!!!!!"
+scrobbles trajectory track "孤壊牢" -a "MyGO!!!!!"
 scrobbles trajectory track "起死開戦" --by week
 scrobbles trajectory track "孤壊牢" --date 2026-05-31
-
 ```
 
-| Flag       | Default | Description                                                  |
-| ---------- | ------- | ------------------------------------------------------------ |
-| `--by`     | `month` | Timeline granularity (`month` or `week`).                    |
-| `--date`   | today   | Analyze history as of this date (`YYYY-MM-DD`).              |
-| `--artist` | —       | Disambiguate track by artist name (`trajectory track` only). |
+| Flag             | Default | Description                                                  |
+| ---------------- | ------- | ------------------------------------------------------------ |
+| `--by`           | `month` | Timeline granularity (`month` or `week`).                    |
+| `--date`         | today   | Analyze history as of this date (`YYYY-MM-DD`).              |
+| `-a`, `--artist` | —       | Disambiguate track by artist name (`trajectory track` only). |
 
 ### `scrobbles eras`
 
@@ -196,7 +202,6 @@ scrobbles eras
 scrobbles eras --min-plays 1000 --top 5
 scrobbles eras --by week --min-plays 200
 scrobbles eras --copy
-
 ```
 
 | Flag          | Default | Description                                               |
@@ -216,7 +221,6 @@ scrobbles wrapped --year 2026          # Full year 2026
 scrobbles wrapped --year 2026 --month 11
 scrobbles wrapped --date "2026-01 +3m"
 scrobbles wrapped --year 2026 --json --copy
-
 ```
 
 | Flag            | Default      | Description                                                  |
@@ -238,7 +242,6 @@ Browse chronological scrobble history with filters.
 
 ```bash
 scrobbles history --artist "MyGO!!!!!" --date 2026-05 --limit 30
-
 ```
 
 ### `scrobbles list`
@@ -249,7 +252,6 @@ Browse unique catalog items (A–Z).
 scrobbles list track
 scrobbles list artist
 scrobbles list album
-
 ```
 
 ### `scrobbles info`
@@ -260,7 +262,6 @@ View combined catalog metadata (tags, listeners, summary) paired with personal l
 scrobbles info track "騒混出" --artist "MyGO!!!!!"
 scrobbles info artist "TOGENASHI TOGEARI"
 scrobbles info album "迷跡波" --artist "MyGO!!!!!"
-
 ```
 
 ---
@@ -290,7 +291,6 @@ scrobbles db status
 
 # 6. Prune orphaned/unused records from local DB
 scrobbles db prune
-
 ```
 
 | Flag                 | Default | Description                                                                                                          |
@@ -305,7 +305,6 @@ Safely reset a single target (local or Turso).
 
 ```bash
 scrobbles reset --help
-
 ```
 
 ---
@@ -318,5 +317,4 @@ scrobbles config key=value
 scrobbles version
 scrobbles update
 scrobbles help
-
 ```

@@ -139,47 +139,56 @@ func (r *ReplicaRepository) ListScrobbleLogsSince(ctx context.Context, minPlayed
 
 // UpsertScrobbleLogsBatch inserts new scrobbles idempotently across PK (id) and both v4 partial unique indexes.
 // Empty RawTitle / RawArtist are persisted as SQL NULL to preserve NULL-when-identical storage across replicas.
+// Transient network errors (such as EOF or connection reset) are retried automatically.
 func (r *ReplicaRepository) UpsertScrobbleLogsBatch(ctx context.Context, batch []model.ReplicaScrobbleLog) (int, error) {
 	if len(batch) == 0 {
 		return 0, nil
 	}
 
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-
-	stmt, err := tx.PrepareContext(ctx, `
-		INSERT OR IGNORE INTO scrobble_logs (id, track_id, raw_title, raw_artist, raw_album, played_at, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`)
-	if err != nil {
-		return 0, err
-	}
-	defer stmt.Close()
-
-	affected := 0
-	for _, l := range batch {
-		res, err := stmt.ExecContext(
-			ctx,
-			l.ID,
-			toNullString(l.TrackID),
-			toNullString(l.RawTitle),
-			toNullString(l.RawArtist),
-			toNullString(l.RawAlbum),
-			l.PlayedAt,
-			l.CreatedAt,
-		)
+	var affected int
+	err := withReplicaRetry(ctx, replicaMaxRetries, replicaBaseDelay, func() error {
+		tx, err := r.db.BeginTx(ctx, nil)
 		if err != nil {
-			return 0, err
+			return err
 		}
-		if n, _ := res.RowsAffected(); n > 0 {
-			affected++
-		}
-	}
+		defer tx.Rollback()
 
-	if err := tx.Commit(); err != nil {
+		stmt, err := tx.PrepareContext(ctx, `
+			INSERT OR IGNORE INTO scrobble_logs (id, track_id, raw_title, raw_artist, raw_album, played_at, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
+		`)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+
+		batchAffected := 0
+		for _, l := range batch {
+			res, err := stmt.ExecContext(
+				ctx,
+				l.ID,
+				toNullString(l.TrackID),
+				toNullString(l.RawTitle),
+				toNullString(l.RawArtist),
+				toNullString(l.RawAlbum),
+				l.PlayedAt,
+				l.CreatedAt,
+			)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				batchAffected++
+			}
+		}
+
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		affected = batchAffected
+		return nil
+	})
+	if err != nil {
 		return 0, err
 	}
 	return affected, nil

@@ -140,6 +140,6 @@ func init() {
 	dedupeCmd.Flags().StringVar(&dedupeWindowStr, "window", service.DefaultDedupeWindow.String(), "Max time difference between plays to treat as duplicate (e.g., 0s, 15s, 30s)")
 	dedupeCmd.Flags().BoolVar(&dedupeApply, "apply", false, "Delete detected duplicate rows (default is dry-run)")
 	dedupeCmd.Flags().BoolVar(&dedupeRemote, "remote", false, "Run deduplication directly against Turso Cloud instead of local SQLite")
-	dedupeCmd.Flags().IntVar(&dedupeLimit, "limit", 25, "Max duplicate groups to preview in output (0 for all)")
+	dedupeCmd.Flags().IntVarP(&dedupeLimit, "limit", "n", 25, "Max duplicate groups to preview in output (0 for all)")
 	rootCmd.AddCommand(dedupeCmd)
 }

@@ -3,7 +3,11 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"io"
+	"net"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
@@ -12,6 +16,9 @@ import (
 const (
 	inClauseChunkSize    = 200
 	fingerprintChunkSize = 250 // 250 tuples * 3 bind params = 750 params (safe under SQLite's 999 limit)
+
+	replicaMaxRetries = 3
+	replicaBaseDelay  = 500 * time.Millisecond
 )
 
 // ReplicaRepository provides batched SQL read/write operations on a single database instance
@@ -65,6 +72,43 @@ func (r *ReplicaRepository) GetMaxPlayedAt(ctx context.Context) (int64, error) {
 		return 0, nil
 	}
 	return maxPlayed.Int64, nil
+}
+
+func isTransientNetworkErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "eof") ||
+		strings.Contains(msg, "connection reset") ||
+		strings.Contains(msg, "broken pipe") ||
+		strings.Contains(msg, "tls handshake timeout")
+}
+
+func withReplicaRetry(ctx context.Context, maxRetries int, baseDelay time.Duration, fn func() error) error {
+	var err error
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		err = fn()
+		if err == nil || !isTransientNetworkErr(err) || attempt == maxRetries {
+			return err
+		}
+
+		delay := baseDelay * time.Duration(1<<attempt) // 500ms, 1s, 2s
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+	return err
 }
 
 func toNullString(s string) sql.NullString {

@@ -130,7 +130,7 @@
 - Introduced `lipgloss`-based cards, tables, and CJK-aware width alignment.
 - Removed the tracked compiled `scrobbles` binary from the repository.
 
-### v3.1.0 — Extended Analytics, Manual Durations & Safe Maintenance _(In Progress)_
+### v3.1.0 — Extended Analytics, Manual Durations & Safe Maintenance
 
 - **Database Pruning & Zero-Play Guard (`scrobbles db prune`):** Added orphaned/unused record cleanup and a 0-play guard in `FetchMissingDurations`.
 - **Safe Single-Target Reset (`scrobbles reset`):** Added targeted reset commands for local SQLite or Turso Cloud databases.
@@ -139,7 +139,14 @@
 - **Discovery & Retrospective Commands (`daily`, `overdue`):** Added "On This Day" (`daily`) and forgotten favorites (`overdue`) analytics.
 - **Sync Duplicate Fix:** Prevented duplicate re-inserts against linked schema v4 rows during `sync`.
 - **Listening Trajectory (`scrobbles trajectory`):** Added artist/track lifecycle analysis with `--date`, `--by`, momentum status, timeline chart, and fuzzy suggestions.
-- **Listening Eras (`scrobbles eras`):** Added chronological era segmentation using top-5 track Jaccard similarity, styled card layout, signature (over-indexed) tracks, and `--copy` plain-text clipboard export.
+- **Listening Eras (`scrobbles eras`):** Added chronological era segmentation using top-5 track Jaccard similarity, styled card layout, signature (over-indexed) tracks, and `--copy` plain-text clipboard expo
+
+### v3.1.1 — Retry Resilience, CLI Polish & Shorthand Parity
+
+- **Turso Batch Push Retry (`replica_repository.go`, `replica_scrobble.go`):** Added `isTransientNetworkErr` and `withReplicaRetry` (up to 3 retries with exponential backoff: 500ms, 1s, 2s) on `UpsertScrobbleLogsBatch` to recover from transient network errors (`EOF`, `io.ErrUnexpectedEOF`, `connection reset`, `broken pipe`, timeouts).
+- **CLI Help & Metadata Polish (`cmd/root.go`, `cmd/version.go`):** Added **Rocksky** to the root command description and translated `version` command descriptions and comments to English.
+- **Flag Shorthand Parity (`cmd/trajectory.go`, `cmd/duration.go`, `cmd/dedupe.go`):** Added `-a` shorthand for `--artist` on `trajectory track`, `duration set`, and `duration clear`, plus `-n` shorthand for `--limit` on `dedupe`.
+- **Command Reference Sync (`docs/commands.md`):** Updated flag tables and examples for `duration`, `dedupe`, and `trajectory` to reflect the new shorthands.
 
 ---
 

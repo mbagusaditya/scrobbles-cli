@@ -9,7 +9,7 @@ import (
 	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 )
 
-// Variabel ini dapat di-override saat build menggunakan:
+// These variables can be overridden at build time using:
 // go build -ldflags="-X 'github.com/mbagusaditya/scrobbles-cli/cmd.Version=v1.0.0' ..."
 var (
 	Version   = "v1.0.0-dev"
@@ -19,7 +19,7 @@ var (
 
 var versionCmd = &cobra.Command{
 	Use:   "version",
-	Short: "Menampilkan informasi versi aplikasi",
+	Short: "Display application version information",
 	Run: func(cmd *cobra.Command, args []string) {
 		fmt.Println(ui.Title.Render("scrobbles-cli") + " " + ui.Highlight.Render(Version))
 		fmt.Println(ui.KeyValues([]ui.KV{

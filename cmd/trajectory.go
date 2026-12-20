@@ -52,7 +52,7 @@ func init() {
 
 	trajectoryCmd.PersistentFlags().StringVar(&trajectoryBy, "by", "month", "Timeline granularity (month or week)")
 	trajectoryCmd.PersistentFlags().StringVar(&trajectoryDate, "date", "", "Analyze history as of this date (format: YYYY-MM-DD)")
-	trajectoryTrackCmd.Flags().StringVar(&trajectoryArtist, "artist", "", "Disambiguate track by artist name")
+	trajectoryTrackCmd.Flags().StringVarP(&trajectoryArtist, "artist", "a", "", "Disambiguate track by artist name")
 }
 
 func runTrajectory(cmd *cobra.Command, target model.TrajectoryTarget, query, artistHint string) error {

@@ -53,10 +53,10 @@ func init() {
 
 	durationListCmd.Flags().BoolVar(&durListMissing, "missing", false, "Show active tracks with NULL or <= 0 duration_ms")
 
-	durationSetCmd.Flags().StringVar(&durArtist, "artist", "", "Disambiguate track by exact artist name")
+	durationSetCmd.Flags().StringVarP(&durArtist, "artist", "a", "", "Disambiguate track by exact artist name")
 	durationSetCmd.Flags().StringVar(&durTrackID, "id", "", "Target track by exact UUID")
 
-	durationClearCmd.Flags().StringVar(&durArtist, "artist", "", "Disambiguate track by exact artist name")
+	durationClearCmd.Flags().StringVarP(&durArtist, "artist", "a", "", "Disambiguate track by exact artist name")
 	durationClearCmd.Flags().StringVar(&durTrackID, "id", "", "Target track by exact UUID")
 }
 
