@@ -90,7 +90,8 @@ func runUpdate(cmd *cobra.Command, args []string) error {
 	if runtime.GOOS == "windows" {
 		ext = "zip"
 	}
-	archiveName := fmt.Sprintf("%s_%s_%s_%s.%s", githubRepo, rel.TagName, runtime.GOOS, runtime.GOARCH, ext)
+	assetVersion := strings.TrimPrefix(rel.TagName, "v")
+	archiveName := fmt.Sprintf("%s_%s_%s_%s.%s", githubRepo, assetVersion, runtime.GOOS, runtime.GOARCH, ext)
 
 	var archiveAsset, checksumAsset *ghAsset
 	for i := range rel.Assets {
