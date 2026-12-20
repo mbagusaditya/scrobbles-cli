@@ -14,3 +14,5 @@ dist/
 # Database
 data/
 *.db
+
+notes.txt
