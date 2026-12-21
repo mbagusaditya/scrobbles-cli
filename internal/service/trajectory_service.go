@@ -17,6 +17,7 @@ const (
 	TrajectoryResurgeGap    = 30
 	trajectoryPeakRatio     = 0.90
 	trajectoryRisingRatio   = 1.20
+	trajectoryCoolingRatio  = 0.80
 	trajectoryFuzzyMinScore = 0.45
 	trajectoryFuzzyMaxItems = 5
 )
@@ -186,8 +187,9 @@ func (s *TrajectoryService) GetTrajectory(ctx context.Context, filter model.Traj
 	// Build timeline buckets and peak period
 	res.Buckets, res.PeakLabel, res.PeakPlays = buildTimelineBuckets(matched.plays, filter.Granularity, loc)
 
-	// Peak monthly plays (used for consistent Peak status regardless of --by week/month)
+	// Peak monthly plays & peak rolling 30-day window
 	res.PeakMonthPlays = peakMonthlyCount(matched.plays)
+	res.PeakRolling30Plays = peakRolling30Count(matched.plays)
 
 	// 30-day rolling windows and prior dormancy gap check
 	last30Start := refNow.AddDate(0, 0, -30)
@@ -211,15 +213,15 @@ func (s *TrajectoryService) GetTrajectory(ctx context.Context, filter model.Traj
 	res.Last30Plays = last30Count
 	res.Prev30Plays = prev30Count
 
-	res.Status = classifyMomentum(res.DaysSinceLast, last30Count, prev30Count, res.PeakMonthPlays, hasRecentResurgeGap)
+	res.Status = classifyMomentum(res.DaysSinceLast, last30Count, prev30Count, res.PeakRolling30Plays, hasRecentResurgeGap)
 	return res, nil
 }
 
-func classifyMomentum(daysSinceLast, last30, prev30, peakMonth int, resurgeGap bool) model.TrajectoryStatus {
+func classifyMomentum(daysSinceLast, last30, prev30, peakRolling30 int, resurgeGap bool) model.TrajectoryStatus {
 	if daysSinceLast >= TrajectoryDormantDays {
 		return model.StatusDormant
 	}
-	if peakMonth > 0 && float64(last30) >= float64(peakMonth)*trajectoryPeakRatio {
+	if peakRolling30 > 0 && float64(last30) >= float64(peakRolling30)*trajectoryPeakRatio {
 		return model.StatusPeak
 	}
 	if resurgeGap && last30 > 0 {
@@ -228,7 +230,25 @@ func classifyMomentum(daysSinceLast, last30, prev30, peakMonth int, resurgeGap b
 	if last30 > 0 && (prev30 == 0 || float64(last30) > float64(prev30)*trajectoryRisingRatio) {
 		return model.StatusRising
 	}
+	if last30 > 0 && float64(last30) >= float64(prev30)*trajectoryCoolingRatio {
+		return model.StatusSteady
+	}
 	return model.StatusCoolingDown
+}
+
+func peakRolling30Count(plays []time.Time) int {
+	peak := 0
+	left := 0
+	for right := 0; right < len(plays); right++ {
+		windowStart := plays[right].AddDate(0, 0, -30)
+		for left < right && plays[left].Before(windowStart) {
+			left++
+		}
+		if count := right - left + 1; count > peak {
+			peak = count
+		}
+	}
+	return peak
 }
 
 func computeLongestStreak(plays []time.Time, loc *time.Location) (bestLen int, bestStart, bestEnd time.Time) {

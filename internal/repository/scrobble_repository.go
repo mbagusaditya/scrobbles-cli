@@ -55,15 +55,45 @@ func (r *sqlScrobbleRepository) InsertBatch(ctx context.Context, scrobbles []*mo
 	const query = `
 		INSERT OR IGNORE INTO scrobble_logs
 			(id, track_id, raw_title, raw_artist, raw_album, played_at, created_at)
+		WITH incoming AS (
+			SELECT
+				COALESCE(
+					(SELECT aa_in.canonical_name
+					 FROM artist_aliases aa_in
+					 WHERE aa_in.alias_name = TRIM(?) COLLATE NOCASE
+					 LIMIT 1),
+					TRIM(?)
+				) AS canon_artist,
+				TRIM(?) AS raw_title
+		),
+		incoming_resolved AS (
+			SELECT
+				i.canon_artist,
+				COALESCE(
+					(SELECT ta_in.canonical_title
+					 FROM track_aliases ta_in
+					 WHERE ta_in.artist_name = i.canon_artist COLLATE NOCASE
+					   AND ta_in.alias_title = i.raw_title COLLATE NOCASE
+					 LIMIT 1),
+					i.raw_title
+				) AS canon_title
+			FROM incoming i
+		)
 		SELECT ?, ?, ?, ?, ?, ?, ?
+		FROM incoming_resolved ir
 		WHERE NOT EXISTS (
 			SELECT 1
 			FROM scrobble_logs sl
 			LEFT JOIN tracks t ON t.id = sl.track_id
 			LEFT JOIN artists a ON a.id = t.artist_id
+			LEFT JOIN artist_aliases aa_db
+				   ON aa_db.alias_name = TRIM(COALESCE(sl.raw_artist, a.name, '')) COLLATE NOCASE
+			LEFT JOIN track_aliases ta_db
+				   ON ta_db.artist_name = TRIM(COALESCE(aa_db.canonical_name, sl.raw_artist, a.name, '')) COLLATE NOCASE
+				  AND ta_db.alias_title = TRIM(COALESCE(sl.raw_title, t.title, '')) COLLATE NOCASE
 			WHERE sl.played_at = ?
-			  AND LOWER(TRIM(COALESCE(sl.raw_artist, a.name, ''))) = LOWER(TRIM(?))
-			  AND LOWER(TRIM(COALESCE(sl.raw_title, t.title, ''))) = LOWER(TRIM(?))
+			  AND LOWER(TRIM(COALESCE(aa_db.canonical_name, sl.raw_artist, a.name, ''))) = LOWER(ir.canon_artist)
+			  AND LOWER(TRIM(COALESCE(ta_db.canonical_title, sl.raw_title, t.title, ''))) = LOWER(ir.canon_title)
 		)
 	`
 	stmt, err := tx.PrepareContext(ctx, query)
@@ -75,6 +105,9 @@ func (r *sqlScrobbleRepository) InsertBatch(ctx context.Context, scrobbles []*mo
 	for _, sc := range scrobbles {
 		playedUnix := sc.PlayedAt.Unix()
 		res, execErr := stmt.ExecContext(ctx,
+			sc.RawArtist,
+			sc.RawArtist,
+			sc.RawTitle,
 			sc.ID,
 			sc.TrackID,
 			sc.RawTitle,
@@ -83,8 +116,6 @@ func (r *sqlScrobbleRepository) InsertBatch(ctx context.Context, scrobbles []*mo
 			playedUnix,
 			sc.CreatedAt.Unix(),
 			playedUnix,
-			sc.RawArtist,
-			sc.RawTitle,
 		)
 		if execErr != nil {
 			return 0, 0, fmt.Errorf("gagal insert scrobble %q by %q: %w", sc.RawTitle, sc.RawArtist, execErr)

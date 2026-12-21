@@ -22,7 +22,7 @@ var trajectoryCmd = &cobra.Command{
 	Use:   "trajectory <artist|track> <name>",
 	Short: "Analyze listening lifecycle and momentum for an artist or track",
 	Long: `Show discovery date, peak period, longest daily streak, momentum status
-(Rising, Peak, Cooling Down, Resurging, Dormant), and a timeline bar chart
+(Rising, Peak, Steady, Cooling Down, Resurging, Dormant), and a timeline bar chart
 for a single artist or track. Uses fuzzy matching suggestions when no exact
 match is found. Use --date YYYY-MM-DD to inspect momentum as of a past date.`,
 }
@@ -239,15 +239,22 @@ func formatMomentumReason(res *model.TrajectoryResult) string {
 	case model.StatusDormant:
 		return fmt.Sprintf("No plays in the last %s days", formatNumber(res.DaysSinceLast))
 	case model.StatusPeak:
-		return fmt.Sprintf("Last 30d (%s) is at or near peak month (%s)", formatNumber(res.Last30Plays), formatNumber(res.PeakMonthPlays))
+		return fmt.Sprintf("Last 30d (%s) is at or near peak 30d (%s)", formatNumber(res.Last30Plays), formatNumber(res.PeakRolling30Plays))
 	case model.StatusResurging:
 		return fmt.Sprintf("Returned after a ≥%d-day quiet gap", service.TrajectoryResurgeGap)
 	case model.StatusRising:
-		if res.Prev30Plays == 0 {
-			return fmt.Sprintf("Active again (%s plays in last 30d)", formatNumber(res.Last30Plays))
+		peakCtx := ""
+		if res.PeakRolling30Plays > 0 {
+			pct := (res.Last30Plays * 100) / res.PeakRolling30Plays
+			peakCtx = fmt.Sprintf(", %d%% of peak 30d: %s", pct, formatNumber(res.PeakRolling30Plays))
 		}
-		return fmt.Sprintf("Last 30d (%s) is up >20%% vs prev 30d (%s)", formatNumber(res.Last30Plays), formatNumber(res.Prev30Plays))
+		if res.Prev30Plays == 0 {
+			return fmt.Sprintf("Active again (%s plays in last 30d%s)", formatNumber(res.Last30Plays), peakCtx)
+		}
+		return fmt.Sprintf("Last 30d (%s) is up >20%% vs prev 30d (%s)%s", formatNumber(res.Last30Plays), formatNumber(res.Prev30Plays), peakCtx)
+	case model.StatusSteady:
+		return fmt.Sprintf("Last 30d (%s) is within ±20%% of prev 30d (%s)", formatNumber(res.Last30Plays), formatNumber(res.Prev30Plays))
 	default:
-		return fmt.Sprintf("Active, tapering from peak (%s in last 30d vs %s prev 30d)", formatNumber(res.Last30Plays), formatNumber(res.Prev30Plays))
+		return fmt.Sprintf("Active, down >20%% vs prev 30d (%s in last 30d vs %s prev 30d)", formatNumber(res.Last30Plays), formatNumber(res.Prev30Plays))
 	}
 }

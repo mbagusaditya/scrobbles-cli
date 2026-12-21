@@ -24,6 +24,7 @@ type TrajectoryStatus string
 const (
 	StatusRising      TrajectoryStatus = "Rising"
 	StatusPeak        TrajectoryStatus = "Peak"
+	StatusSteady      TrajectoryStatus = "Steady"
 	StatusCoolingDown TrajectoryStatus = "Cooling Down"
 	StatusResurging   TrajectoryStatus = "Resurging"
 	StatusDormant     TrajectoryStatus = "Dormant"
@@ -54,26 +55,27 @@ type TrajectoryFilter struct {
 
 // TrajectoryResult contains lifecycle metrics, momentum status, and timeline buckets.
 type TrajectoryResult struct {
-	Found             bool
-	Target            TrajectoryTarget
-	Name              string
-	Detail            string
-	Granularity       TrajectoryGranularity
-	AsOf              time.Time
-	FirstPlay         time.Time
-	LastPlay          time.Time
-	DaysSinceLast     int
-	TotalPlays        int
-	PeakLabel         string
-	PeakPlays         int
-	PeakMonthPlays    int
-	LongestStreakDays int
-	StreakStart       time.Time
-	StreakEnd         time.Time
-	Last30Plays       int
-	Prev30Plays       int
-	Status            TrajectoryStatus
-	Buckets           []TrajectoryBucket
-	Ambiguous         []TrajectorySuggestion
-	Suggestions       []TrajectorySuggestion
+	Found              bool
+	Target             TrajectoryTarget
+	Name               string
+	Detail             string
+	Granularity        TrajectoryGranularity
+	AsOf               time.Time
+	FirstPlay          time.Time
+	LastPlay           time.Time
+	DaysSinceLast      int
+	TotalPlays         int
+	PeakLabel          string
+	PeakPlays          int
+	PeakMonthPlays     int
+	PeakRolling30Plays int
+	LongestStreakDays  int
+	StreakStart        time.Time
+	StreakEnd          time.Time
+	Last30Plays        int
+	Prev30Plays        int
+	Status             TrajectoryStatus
+	Buckets            []TrajectoryBucket
+	Ambiguous          []TrajectorySuggestion
+	Suggestions        []TrajectorySuggestion
 }
