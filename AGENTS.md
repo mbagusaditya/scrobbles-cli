@@ -25,79 +25,175 @@ user ──► cmd/root.go ──► specific cmd/*.go ──► App (Lazy DI) �
 
 ```text
 scrobbles-cli/
-├── main.go                           # Entry point calling cmd.Execute()
-├── build.sh                          # Build script + XDG config sync (.env -> config.json)
-├── cmd/
-│   ├── app.go                        # Lazy DI Container (App struct) caching DB, providers, & services
-│   ├── root.go                       # Root Cobra command & PersistentPostRunE cleanup (app.Close())
-│   ├── alias.go                      # Track title normalization rules (JSON-backed, zero DB)
-│   ├── config.go                     # CLI configuration viewer & mutator (config.json)
-│   ├── db.go                         # Explicit SQLite <-> Turso replication (push, pull, status, --backfill)
-│   ├── error.go                      # User-facing error translation & formatting
-│   ├── format.go                     # Column alignment & thousand-separator formatting helpers
-│   ├── helper.go                     # Date range builder (--date), relative presets, clipboard & pagination helpers
-│   ├── history.go                    # Chronological scrobble playback logs
-│   ├── info.go                       # Entity metadata + personal play statistics
-│   ├── latest.go                     # Most recently played artists, albums, and tracks
-│   ├── list.go                       # Unique catalog browser (artists/albums/tracks, A-Z)
-│   ├── resolve.go                    # Entity linking (scrobble_logs -> artists/tracks) & duration sync
-│   ├── stats.go                      # Listening summary, duration totals, peak day/hour, repeat ratio
-│   ├── sync.go                       # Multi-provider scrobble ingestion (ListenBrainz, teal.fm, Rocksky, Last.fm)
-│   ├── top.go                        # Top tracks, artists, and albums leaderboard
-│   ├── version.go                    # CLI version & build metadata
-│   └── wrapped.go                    # Retrospective yearly/monthly/custom-range Wrapped report (--json, --copy)
-└── internal/
-    ├── config/                       # XDG config.json + .env fallback loader & writer
-    ├── db/                           # Database connection factory (*sql.DB for SQLite / Turso)
-    ├── model/                        # Pure domain models, filters, provider DTOs, & result types
-    │   ├── alias.go
-    │   ├── info.go
-    │   ├── latest.go
-    │   ├── library.go
-    │   ├── provider.go
-    │   ├── replica.go
-    │   ├── resolver.go
-    │   ├── scrobble.go
-    │   ├── scrobble_sync.go
-    │   ├── stats.go
-    │   ├── top.go
-    │   └── wrapped.go
-    ├── provider/                     # External music service adapters
-    │   ├── provider.go               # ScrobbleProvider & MetadataProvider interfaces
-    │   ├── atproto/                  # Shared AT Protocol handle/DID -> PDS resolver & XRPC listRecords helper
-    │   ├── lastfm/                   # Last.fm API client (legacy sync + fallback metadata/duration)
-    │   ├── listenbrainz/             # ListenBrainz API client (default sync + metadata lookup)
-    │   ├── rocksky/                  # Rocksky AT Protocol PDS client (`app.rocksky.scrobble`)
-    │   └── tealfm/                   # teal.fm AT Protocol PDS client (`fm.teal.feed.play` / `alpha`)
-    ├── repository/                   # Unified persistence layer (*sql.DB / JSON impls)
-    │   ├── alias_repository.go       # JSON file persistence for track aliases
-    │   ├── info_repository.go        # Conditional CASE WHEN entity & library stats
-    │   ├── latest_repository.go      # Latest played aggregations
-    │   ├── library_repository.go     # Paginated unique catalog queries
-    │   ├── replica_repository.go     # Type alias & constructor wrapper for replica subpackage
-    │   ├── resolver_repository.go    # Batch transactional entity linking
-    │   ├── scrobble_repository.go    # Raw scrobble insertion & filtered listing
-    │   ├── stats_repository.go       # O(1) memory streaming row projection
-    │   ├── top_repository.go         # Ranked aggregation queries
-    │   ├── track_repository.go       # Master tracks metadata & duration_ms persistence
-    │   ├── wrapped_repository.go     # Yearly/monthly/custom-range wrapped aggregations
-    │   └── replica/                  # Batched replication SQL operations
-    │       ├── repository.go         # Base Repository struct, summary, watermark, & SQL helpers
-    │       ├── artist_repository.go  # Scoped artist lookup & batch upsert
-    │       ├── track_repository.go   # Scoped track natural-key lookup & batch upsert/enrich
-    │       └── scrobble_repository.go# Watermark, fingerprint diff lookup, & idempotent log upsert
-    └── service/                      # Business logic, alias merging, & provider orchestration
-        ├── alias_service.go
-        ├── info_service.go
-        ├── latest_service.go
-        ├── library_service.go
-        ├── replica_service.go
-        ├── resolver_service.go
-        ├── scrobble_service.go
-        ├── stats_service.go
-        ├── top_service.go
-        └── wrapped_service.go
+├── AGENTS.md
+├── LICENSE
+├── README.md
+├── build.sh
+├── cli
+├── cmd
+│   ├── alias.go
+│   ├── alias_io.go
+│   ├── alias_rules.go
+│   ├── alias_suggest.go
+│   ├── app.go
+│   ├── app_services.go
+│   ├── config.go
+│   ├── daily.go
+│   ├── db.go
+│   ├── db_prune.go
+│   ├── dedupe.go
+│   ├── duration.go
+│   ├── eras.go
+│   ├── error.go
+│   ├── format.go
+│   ├── helper.go
+│   ├── history.go
+│   ├── info.go
+│   ├── latest.go
+│   ├── list.go
+│   ├── milestone.go
+│   ├── overdue.go
+│   ├── reset.go
+│   ├── resolve.go
+│   ├── root.go
+│   ├── stats.go
+│   ├── sync.go
+│   ├── top.go
+│   ├── trajectory.go
+│   ├── update.go
+│   ├── version.go
+│   └── wrapped.go
+├── data
+│   └── scrobbles.dev.db
+├── docs
+│   ├── MILESTONES.md
+│   ├── commands.md
+│   └── roadmap
+│       ├── v3.0.md
+│       └── v3.1.md
+├── go.mod
+├── go.sum
+├── internal
+│   ├── config
+│   │   ├── alias.go
+│   │   └── config.go
+│   ├── db
+│   │   ├── db.go
+│   │   ├── migrate.go
+│   │   ├── schema.go
+│   │   ├── sqlite.go
+│   │   └── turso.go
+│   ├── model
+│   │   ├── alias.go
+│   │   ├── alias_suggest.go
+│   │   ├── artist.go
+│   │   ├── daily.go
+│   │   ├── dedupe.go
+│   │   ├── duration.go
+│   │   ├── eras.go
+│   │   ├── helper.go
+│   │   ├── info.go
+│   │   ├── latest.go
+│   │   ├── library.go
+│   │   ├── milestone.go
+│   │   ├── overdue.go
+│   │   ├── provider.go
+│   │   ├── prune.go
+│   │   ├── replica.go
+│   │   ├── reset.go
+│   │   ├── resolver.go
+│   │   ├── scrobble.go
+│   │   ├── stats.go
+│   │   ├── top.go
+│   │   ├── track.go
+│   │   ├── trajectory.go
+│   │   └── wrapped.go
+│   ├── output
+│   │   └── output.go
+│   ├── period
+│   │   ├── builder.go
+│   │   ├── compare.go
+│   │   └── range.go
+│   ├── provider
+│   │   ├── atproto
+│   │   │   └── resolver.go
+│   │   ├── lastfm
+│   │   │   └── client.go
+│   │   ├── listenbrainz
+│   │   │   ├── client.go
+│   │   │   └── metadata.go
+│   │   ├── provider.go
+│   │   ├── rocksky
+│   │   │   └── client.go
+│   │   └── tealfm
+│   │       └── client.go
+│   ├── repository
+│   │   ├── alias_repository.go
+│   │   ├── alias_suggest_repository.go
+│   │   ├── daily_repository.go
+│   │   ├── dedupe_repository.go
+│   │   ├── duration_repository.go
+│   │   ├── eras_repository.go
+│   │   ├── info_repository.go
+│   │   ├── latest_repository.go
+│   │   ├── library_repository.go
+│   │   ├── milestone_repository.go
+│   │   ├── overdue_repository.go
+│   │   ├── prune_repository.go
+│   │   ├── replica_alias.go
+│   │   ├── replica_artist.go
+│   │   ├── replica_repository.go
+│   │   ├── replica_scrobble.go
+│   │   ├── replica_track.go
+│   │   ├── reset_repository.go
+│   │   ├── resolver_repository.go
+│   │   ├── scrobble_repository.go
+│   │   ├── stats_repository.go
+│   │   ├── top_repository.go
+│   │   ├── track_repository.go
+│   │   └── trajectory_repository.go
+│   ├── service
+│   │   ├── alias_index.go
+│   │   ├── alias_service.go
+│   │   ├── alias_suggest.go
+│   │   ├── daily_service.go
+│   │   ├── dedupe_service.go
+│   │   ├── duration_service.go
+│   │   ├── eras_service.go
+│   │   ├── info_service.go
+│   │   ├── latest_service.go
+│   │   ├── library_service.go
+│   │   ├── milestone_service.go
+│   │   ├── overdue_service.go
+│   │   ├── prune_service.go
+│   │   ├── replica_service.go
+│   │   ├── replica_sync.go
+│   │   ├── reset_service.go
+│   │   ├── resolver_service.go
+│   │   ├── scrobble_service.go
+│   │   ├── stats_aggregator.go
+│   │   ├── stats_breakdown.go
+│   │   ├── stats_service.go
+│   │   ├── top_service.go
+│   │   ├── trajectory_service.go
+│   │   └── wrapped_service.go
+│   ├── textutil
+│   │   └── fuzzy.go
+│   └── ui
+│       ├── card.go
+│       ├── pager.go
+│       ├── render.go
+│       ├── table.go
+│       ├── theme.go
+│       └── width.go
+├── main.go
+├── notes.txt
+├── schema.sql
+├── schema.v3.sql
+└── scripts
+    └── install-service.sh
 
+22 directories, 146 files
 ```
 
 ## Architectural Conventions & Design Rules
