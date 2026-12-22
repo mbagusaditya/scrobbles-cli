@@ -12,7 +12,7 @@ import (
 // These variables can be overridden at build time using:
 // go build -ldflags="-X 'github.com/mbagusaditya/scrobbles-cli/cmd.Version=v1.0.0' ..."
 var (
-	Version   = "v3.1.3-dev"
+	Version   = "v3.3.0-dev"
 	GitCommit = "none"
 	BuildDate = "unknown"
 )
