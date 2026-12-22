@@ -2,12 +2,15 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/output"
 	"github.com/mbagusaditya/scrobbles-cli/internal/period"
 	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 )
@@ -28,6 +31,17 @@ var (
 	topReverse   bool
 	topCompare   bool
 )
+
+type topJSONItem struct {
+	Rank      int      `json:"rank"`
+	Name      string   `json:"name"`
+	Artist    string   `json:"artist,omitempty"`
+	Count     int      `json:"count"`
+	PrevRank  *int     `json:"prev_rank,omitempty"`
+	PrevCount *int     `json:"prev_count,omitempty"`
+	DeltaRank *int     `json:"delta_rank,omitempty"`
+	DeltaPct  *float64 `json:"delta_pct,omitempty"`
+}
 
 var topCmd = &cobra.Command{
 	Use:   "top [track|artist|album]",
@@ -94,6 +108,7 @@ func init() {
 
 func runTop(cmd *cobra.Command, targetType string) error {
 	ctx := cmd.Context()
+	format := getOutputFormat()
 	limit := normalizeLimit(topLimit, 10, 100)
 
 	fromTime, toTime, periodLabel, err := period.ParseRange(period.Options{
@@ -156,6 +171,65 @@ func runTop(cmd *cobra.Command, targetType string) error {
 
 	if err != nil {
 		return humanizeError(err)
+	}
+
+	switch format {
+	case output.FormatJSON:
+		data := make([]topJSONItem, 0, len(items))
+		for i, item := range items {
+			rank := i + 1
+			entry := topJSONItem{
+				Rank:   rank,
+				Name:   item.Name,
+				Artist: item.Detail,
+				Count:  item.Count,
+			}
+			if topCompare {
+				pr := item.PrevRank
+				pc := item.PrevCount
+				entry.PrevRank = &pr
+				entry.PrevCount = &pc
+				if item.PrevRank > 0 {
+					dr := item.PrevRank - rank
+					entry.DeltaRank = &dr
+				}
+				if item.PrevCount > 0 {
+					dp := (float64(item.Count-item.PrevCount) / float64(item.PrevCount)) * 100.0
+					entry.DeltaPct = &dp
+				}
+			}
+			data = append(data, entry)
+		}
+		p := &output.Period{
+			Label: periodLabel,
+		}
+		if !fromTime.IsZero() {
+			p.From = fromTime.Format(time.RFC3339)
+		}
+		if !toTime.IsZero() {
+			p.To = toTime.Format(time.RFC3339)
+		}
+		return output.WriteEnvelope(os.Stdout, fmt.Sprintf("top %s", strings.ToLower(targetType)), p, data)
+
+	case output.FormatCSV:
+		headers := []string{"rank", "name", "artist", "count"}
+		if topCompare {
+			headers = append(headers, "prev_rank", "prev_count")
+		}
+		rows := make([][]string, 0, len(items))
+		for i, item := range items {
+			row := []string{
+				strconv.Itoa(i + 1),
+				item.Name,
+				item.Detail,
+				strconv.Itoa(item.Count),
+			}
+			if topCompare {
+				row = append(row, strconv.Itoa(item.PrevRank), strconv.Itoa(item.PrevCount))
+			}
+			rows = append(rows, row)
+		}
+		return output.WriteCSV(os.Stdout, headers, rows)
 	}
 
 	heading := fmt.Sprintf("Top %d %ss", limit, targetType)

@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"io"
 	"math"
@@ -14,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/output"
 	"github.com/mbagusaditya/scrobbles-cli/internal/period"
 	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 )
@@ -23,7 +23,6 @@ var (
 	wrappedYear  int
 	wrappedMonth int
 	wrappedLimit int
-	wrappedJSON  bool
 	wrappedCopy  bool
 )
 
@@ -52,11 +51,15 @@ func init() {
 	wrappedCmd.Flags().IntVar(&wrappedYear, "year", 0, "Retrospective calendar year (default: current year)")
 	wrappedCmd.Flags().IntVar(&wrappedMonth, "month", 0, "Specific calendar month 1-12 (e.g., --month 01)")
 	wrappedCmd.Flags().IntVarP(&wrappedLimit, "limit", "n", 10, "Number of Top Artists/Tracks/Albums podiums (default 10, max 15)")
-	wrappedCmd.Flags().BoolVar(&wrappedJSON, "json", false, "Output the wrapped report as formatted JSON")
 	wrappedCmd.Flags().BoolVar(&wrappedCopy, "copy", false, "Copy the generated wrapped output (JSON or plain text) to clipboard")
 }
 
 func runWrapped(cmd *cobra.Command, args []string) error {
+	format := getOutputFormat()
+	if format == output.FormatCSV {
+		return output.UnsupportedCSVError("wrapped")
+	}
+
 	ctx := cmd.Context()
 	limit := normalizeLimit(wrappedLimit, 10, 15)
 
@@ -102,14 +105,17 @@ func runWrapped(cmd *cobra.Command, args []string) error {
 	}
 
 	var outBuf bytes.Buffer
-	if wrappedJSON {
+	if format == output.FormatJSON {
 		var outWriter io.Writer = os.Stdout
 		if wrappedCopy {
 			outWriter = io.MultiWriter(os.Stdout, &outBuf)
 		}
-		enc := json.NewEncoder(outWriter)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(report); err != nil {
+		p := &output.Period{
+			Label: periodLabel,
+			From:  fromTime.Format(time.RFC3339),
+			To:    toTime.Format(time.RFC3339),
+		}
+		if err := output.WriteEnvelope(outWriter, "wrapped", p, report); err != nil {
 			return err
 		}
 	} else {

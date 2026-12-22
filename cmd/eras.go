@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/output"
 	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 )
 
@@ -35,10 +36,15 @@ func init() {
 	erasCmd.Flags().StringVar(&erasBy, "by", "month", "Period granularity for era detection (month or week)")
 	erasCmd.Flags().IntVar(&erasMinPlays, "min-plays", 0, "Ignore periods with fewer plays than this threshold")
 	erasCmd.Flags().IntVar(&erasTop, "top", 3, "Number of top and signature tracks to show per era")
-	erasCmd.Flags().BoolVar(&erasCopy, "copy", false, "Copy the generated eras report (plain text) to clipboard")
+	erasCmd.Flags().BoolVar(&erasCopy, "copy", false, "Copy the generated eras report (JSON or plain text) to clipboard")
 }
 
 func runEras(cmd *cobra.Command, args []string) error {
+	format := getOutputFormat()
+	if format == output.FormatCSV {
+		return output.UnsupportedCSVError("eras")
+	}
+
 	gran := model.EraGranularity(strings.ToLower(strings.TrimSpace(erasBy)))
 	if gran != model.EraByMonth && gran != model.EraByWeek {
 		return fmt.Errorf("invalid --by value %q (expected month or week)", erasBy)
@@ -64,11 +70,23 @@ func runEras(cmd *cobra.Command, args []string) error {
 		return humanizeError(err)
 	}
 
-	renderErasText(os.Stdout, res)
+	var outBuf bytes.Buffer
+	if format == output.FormatJSON {
+		var outWriter io.Writer = os.Stdout
+		if erasCopy {
+			outWriter = io.MultiWriter(os.Stdout, &outBuf)
+		}
+		if err := output.WriteEnvelope(outWriter, "eras", nil, res); err != nil {
+			return err
+		}
+	} else {
+		renderErasText(os.Stdout, res)
+		if erasCopy {
+			renderErasPlain(&outBuf, res)
+		}
+	}
 
 	if erasCopy {
-		var outBuf bytes.Buffer
-		renderErasPlain(&outBuf, res)
 		if err := copyToClipboard(outBuf.String()); err != nil {
 			return err
 		}

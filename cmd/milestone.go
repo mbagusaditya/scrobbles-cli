@@ -2,13 +2,17 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/output"
 	"github.com/mbagusaditya/scrobbles-cli/internal/service"
 	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
-	"github.com/spf13/cobra"
 )
 
 var (
@@ -27,6 +31,37 @@ var (
 	milestoneTopReverse bool
 )
 
+type milestoneJSONEntry struct {
+	Number   int64  `json:"number"`
+	PlayedAt string `json:"played_at"`
+	Title    string `json:"title"`
+	Artist   string `json:"artist"`
+	Album    string `json:"album,omitempty"`
+}
+
+type milestoneJSONReport struct {
+	Step           int64                `json:"step"`
+	TotalScrobbles int64                `json:"total_scrobbles"`
+	TotalMatched   int                  `json:"total_matched"`
+	Entries        []milestoneJSONEntry `json:"entries"`
+}
+
+type milestoneTopJSONEntry struct {
+	Rank       int     `json:"rank"`
+	Name       string  `json:"name"`
+	Artist     string  `json:"artist,omitempty"`
+	Count      int     `json:"count"`
+	SharePct   float64 `json:"share_pct"`
+	Milestones []int64 `json:"milestones"`
+}
+
+type milestoneTopJSONReport struct {
+	Step            int64                   `json:"step"`
+	TotalMilestones int                     `json:"total_milestones"`
+	TotalScrobbles  int64                   `json:"total_scrobbles"`
+	Entries         []milestoneTopJSONEntry `json:"entries"`
+}
+
 var milestoneCmd = &cobra.Command{
 	Use:   "milestone",
 	Short: "Show which tracks were played at chronological scrobble milestones",
@@ -36,6 +71,7 @@ optionally bounded by --min and --max scrobble positions, looks up a single exac
 or ranks frequent milestone tracks/artists via 'milestone top'.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		format := getOutputFormat()
 		if milestoneAt > 0 {
 			if cmd.Flags().Changed("step") {
 				return fmt.Errorf("--step and --at cannot be used together")
@@ -75,6 +111,38 @@ or ranks frequent milestone tracks/artists via 'milestone top'.`,
 			if err != nil {
 				return err
 			}
+
+			switch format {
+			case output.FormatJSON:
+				var data any
+				if entry != nil {
+					data = milestoneJSONEntry{
+						Number:   entry.Number,
+						PlayedAt: entry.PlayedAt.Format(time.RFC3339),
+						Title:    entry.Title,
+						Artist:   entry.Artist,
+						Album:    entry.Album,
+					}
+				}
+				return output.WriteEnvelope(os.Stdout, "milestone", nil, map[string]any{
+					"total_scrobbles": total,
+					"entry":           data,
+				})
+			case output.FormatCSV:
+				headers := []string{"number", "played_at", "title", "artist", "album"}
+				var rows [][]string
+				if entry != nil {
+					rows = append(rows, []string{
+						strconv.FormatInt(entry.Number, 10),
+						entry.PlayedAt.Format(time.RFC3339),
+						entry.Title,
+						entry.Artist,
+						entry.Album,
+					})
+				}
+				return output.WriteCSV(os.Stdout, headers, rows)
+			}
+
 			if entry == nil {
 				fmt.Println(ui.Empty(fmt.Sprintf("Scrobble #%s has not been reached yet (current total: %s scrobbles).",
 					formatNumber(int(milestoneAt)), formatNumber(int(total)))))
@@ -106,6 +174,39 @@ or ranks frequent milestone tracks/artists via 'milestone top'.`,
 		})
 		if err != nil {
 			return err
+		}
+
+		switch format {
+		case output.FormatJSON:
+			entries := make([]milestoneJSONEntry, 0, len(report.Entries))
+			for _, e := range report.Entries {
+				entries = append(entries, milestoneJSONEntry{
+					Number:   e.Number,
+					PlayedAt: e.PlayedAt.Format(time.RFC3339),
+					Title:    e.Title,
+					Artist:   e.Artist,
+					Album:    e.Album,
+				})
+			}
+			return output.WriteEnvelope(os.Stdout, "milestone", nil, milestoneJSONReport{
+				Step:           report.Step,
+				TotalScrobbles: report.TotalScrobbles,
+				TotalMatched:   report.TotalMatched,
+				Entries:        entries,
+			})
+
+		case output.FormatCSV:
+			headers := []string{"number", "played_at", "title", "artist"}
+			rows := make([][]string, 0, len(report.Entries))
+			for _, e := range report.Entries {
+				rows = append(rows, []string{
+					strconv.FormatInt(e.Number, 10),
+					e.PlayedAt.Format(time.RFC3339),
+					e.Title,
+					e.Artist,
+				})
+			}
+			return output.WriteCSV(os.Stdout, headers, rows)
 		}
 
 		headerMeta := fmt.Sprintf("Step: %s | Total: %s",
@@ -158,7 +259,7 @@ or ranks frequent milestone tracks/artists via 'milestone top'.`,
 			formatNumber(int(nextMilestone)), formatNumber(int(remaining))))
 
 		const pagerThreshold = 20
-		if len(report.Entries) <= pagerThreshold || milestoneNoPager {
+		if len(report.Entries) <= pagerThreshold || milestoneNoPager || format != output.FormatTable {
 			fmt.Println(stickyHeader)
 			fmt.Println(tblBody)
 			fmt.Println()
@@ -201,6 +302,7 @@ var milestoneTopArtistCmd = &cobra.Command{
 }
 
 func runMilestoneTop(cmd *cobra.Command, targetType string) error {
+	format := getOutputFormat()
 	if milestoneTopStep <= 0 || milestoneTopStep%100 != 0 {
 		return fmt.Errorf("--step must be a positive multiple of 100 (e.g., 100, 500, 1000)")
 	}
@@ -240,6 +342,54 @@ func runMilestoneTop(cmd *cobra.Command, targetType string) error {
 	}
 	if err != nil {
 		return err
+	}
+
+	switch format {
+	case output.FormatJSON:
+		entries := make([]milestoneTopJSONEntry, 0, len(report.Entries))
+		for i, item := range report.Entries {
+			pct := 0.0
+			if report.TotalMilestones > 0 {
+				pct = (float64(item.Count) / float64(report.TotalMilestones)) * 100
+			}
+			entries = append(entries, milestoneTopJSONEntry{
+				Rank:       i + 1,
+				Name:       item.Name,
+				Artist:     item.Detail,
+				Count:      item.Count,
+				SharePct:   pct,
+				Milestones: item.Milestones,
+			})
+		}
+		return output.WriteEnvelope(os.Stdout, fmt.Sprintf("milestone top %s", strings.ToLower(targetType)), nil, milestoneTopJSONReport{
+			Step:            report.Step,
+			TotalMilestones: report.TotalMilestones,
+			TotalScrobbles:  report.TotalScrobbles,
+			Entries:         entries,
+		})
+
+	case output.FormatCSV:
+		headers := []string{"rank", "name", "artist", "hits", "share_pct", "milestones"}
+		rows := make([][]string, 0, len(report.Entries))
+		for i, item := range report.Entries {
+			pct := 0.0
+			if report.TotalMilestones > 0 {
+				pct = (float64(item.Count) / float64(report.TotalMilestones)) * 100
+			}
+			nums := make([]string, len(item.Milestones))
+			for j, n := range item.Milestones {
+				nums[j] = strconv.FormatInt(n, 10)
+			}
+			rows = append(rows, []string{
+				strconv.Itoa(i + 1),
+				item.Name,
+				item.Detail,
+				strconv.Itoa(item.Count),
+				fmt.Sprintf("%.1f", pct),
+				strings.Join(nums, ";"),
+			})
+		}
+		return output.WriteCSV(os.Stdout, headers, rows)
 	}
 
 	prefix := "Top"

@@ -2,12 +2,14 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/output"
 	"github.com/mbagusaditya/scrobbles-cli/internal/service"
 	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 )
@@ -56,6 +58,11 @@ func init() {
 }
 
 func runTrajectory(cmd *cobra.Command, target model.TrajectoryTarget, query, artistHint string) error {
+	format := getOutputFormat()
+	if format == output.FormatCSV {
+		return output.UnsupportedCSVError("trajectory")
+	}
+
 	gran := model.TrajectoryGranularity(strings.ToLower(strings.TrimSpace(trajectoryBy)))
 	if gran != model.TrajectoryByMonth && gran != model.TrajectoryByWeek {
 		return fmt.Errorf("invalid --by value %q (expected month or week)", trajectoryBy)
@@ -86,6 +93,17 @@ func runTrajectory(cmd *cobra.Command, target model.TrajectoryTarget, query, art
 	})
 	if err != nil {
 		return humanizeError(err)
+	}
+
+	if format == output.FormatJSON {
+		var p *output.Period
+		if !res.AsOf.IsZero() {
+			p = &output.Period{
+				Label: fmt.Sprintf("as of %s", res.AsOf.Format("2006-01-02")),
+				To:    res.AsOf.Format(time.RFC3339),
+			}
+		}
+		return output.WriteEnvelope(os.Stdout, fmt.Sprintf("trajectory %s", string(target)), p, res)
 	}
 
 	if len(res.Ambiguous) > 0 {

@@ -2,11 +2,14 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/output"
 	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 )
 
@@ -14,6 +17,21 @@ var (
 	listLimit int
 	listPage  int
 )
+
+type libraryJSONItem struct {
+	Rank       int    `json:"rank"`
+	Name       string `json:"name"`
+	Artist     string `json:"artist,omitempty"`
+	TotalPlays int    `json:"total_plays"`
+}
+
+type libraryJSONResponse struct {
+	Page       int               `json:"page"`
+	Limit      int               `json:"limit"`
+	TotalItems int               `json:"total_items"`
+	TotalPages int               `json:"total_pages"`
+	Items      []libraryJSONItem `json:"items"`
+}
 
 var listCmd = &cobra.Command{
 	Use:   "list [track|artist|album]",
@@ -62,6 +80,7 @@ func init() {
 
 func runLibraryList(cmd *cobra.Command, targetType string) error {
 	ctx := cmd.Context()
+	format := getOutputFormat()
 	limit, page := normalizePagination(listLimit, listPage, 50, 200)
 
 	librarySvc, err := app.LibraryService()
@@ -88,6 +107,42 @@ func runLibraryList(cmd *cobra.Command, targetType string) error {
 		return humanizeError(err)
 	}
 
+	startIndex := (page-1)*limit + 1
+
+	switch format {
+	case output.FormatJSON:
+		items := make([]libraryJSONItem, 0, len(result.Items))
+		for i, item := range result.Items {
+			items = append(items, libraryJSONItem{
+				Rank:       startIndex + i,
+				Name:       item.Name,
+				Artist:     item.Detail,
+				TotalPlays: item.TotalPlays,
+			})
+		}
+		resp := libraryJSONResponse{
+			Page:       page,
+			Limit:      limit,
+			TotalItems: result.TotalItems,
+			TotalPages: result.TotalPages,
+			Items:      items,
+		}
+		return output.WriteEnvelope(os.Stdout, fmt.Sprintf("list %s", strings.ToLower(targetType)), nil, resp)
+
+	case output.FormatCSV:
+		headers := []string{"rank", "name", "artist", "total_plays"}
+		rows := make([][]string, 0, len(result.Items))
+		for i, item := range result.Items {
+			rows = append(rows, []string{
+				strconv.Itoa(startIndex + i),
+				item.Name,
+				item.Detail,
+				strconv.Itoa(item.TotalPlays),
+			})
+		}
+		return output.WriteCSV(os.Stdout, headers, rows)
+	}
+
 	if result.TotalItems == 0 {
 		fmt.Println(ui.Empty(fmt.Sprintf("%s library is empty. No scrobbles have been recorded yet.", targetType)))
 		return nil
@@ -108,7 +163,6 @@ func runLibraryList(cmd *cobra.Command, targetType string) error {
 		}
 	}
 
-	startIndex := (page-1)*limit + 1
 	var tbl *ui.Table
 	if hasDetail {
 		tbl = ui.NewTable(

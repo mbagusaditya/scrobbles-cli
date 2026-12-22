@@ -2,16 +2,42 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 	"strconv"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/mbagusaditya/scrobbles-cli/internal/output"
 	"github.com/mbagusaditya/scrobbles-cli/internal/service"
 	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 )
 
 var dailyDate string
+
+type dailySnapshotJSON struct {
+	Year      int    `json:"year"`
+	Plays     int    `json:"plays"`
+	TopTrack  string `json:"top_track,omitempty"`
+	TopArtist string `json:"top_artist,omitempty"`
+	TopCount  int    `json:"top_count,omitempty"`
+}
+
+type dailyDiscoveryJSON struct {
+	Name       string `json:"name"`
+	Artist     string `json:"artist,omitempty"`
+	FirstPlay  string `json:"first_play"`
+	YearsAgo   int    `json:"years_ago"`
+	TotalPlays int    `json:"total_plays"`
+}
+
+type dailyJSONResponse struct {
+	ReferenceYear     int                  `json:"reference_year"`
+	Date              string               `json:"date"`
+	Snapshots         []dailySnapshotJSON  `json:"snapshots"`
+	ArtistDiscoveries []dailyDiscoveryJSON `json:"artist_discoveries"`
+	TrackDiscoveries  []dailyDiscoveryJSON `json:"track_discoveries"`
+}
 
 var dailyCmd = &cobra.Command{
 	Use:   "daily",
@@ -30,8 +56,12 @@ func init() {
 
 func runDaily(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
-	now := time.Now()
+	format := getOutputFormat()
+	if format == output.FormatCSV {
+		return output.UnsupportedCSVError("daily")
+	}
 
+	now := time.Now()
 	refYear, month, day, err := service.ParseDailyDate(dailyDate, now)
 	if err != nil {
 		return err
@@ -48,6 +78,47 @@ func runDaily(cmd *cobra.Command, args []string) error {
 	}
 
 	dateLabel := fmt.Sprintf("%s %d", month.String(), day)
+
+	if format == output.FormatJSON {
+		snaps := make([]dailySnapshotJSON, 0, len(res.Snapshots))
+		for _, s := range res.Snapshots {
+			snaps = append(snaps, dailySnapshotJSON{
+				Year:      s.Year,
+				Plays:     s.Plays,
+				TopTrack:  s.TopTrack,
+				TopArtist: s.TopArtist,
+				TopCount:  s.TopCount,
+			})
+		}
+		artists := make([]dailyDiscoveryJSON, 0, len(res.ArtistDiscoveries))
+		for _, d := range res.ArtistDiscoveries {
+			artists = append(artists, dailyDiscoveryJSON{
+				Name:       d.Name,
+				FirstPlay:  d.FirstPlay.Format(time.RFC3339),
+				YearsAgo:   d.YearsAgo,
+				TotalPlays: d.TotalPlays,
+			})
+		}
+		tracks := make([]dailyDiscoveryJSON, 0, len(res.TrackDiscoveries))
+		for _, d := range res.TrackDiscoveries {
+			tracks = append(tracks, dailyDiscoveryJSON{
+				Name:       d.Name,
+				Artist:     d.Detail,
+				FirstPlay:  d.FirstPlay.Format(time.RFC3339),
+				YearsAgo:   d.YearsAgo,
+				TotalPlays: d.TotalPlays,
+			})
+		}
+		p := &output.Period{Label: dateLabel}
+		return output.WriteEnvelope(os.Stdout, "daily", p, dailyJSONResponse{
+			ReferenceYear:     refYear,
+			Date:              fmt.Sprintf("%02d-%02d", int(month), day),
+			Snapshots:         snaps,
+			ArtistDiscoveries: artists,
+			TrackDiscoveries:  tracks,
+		})
+	}
+
 	fmt.Println(ui.Header(fmt.Sprintf("On This Day (%s)", dateLabel)))
 
 	hasAny := len(res.TrackDiscoveries) > 0 || len(res.ArtistDiscoveries) > 0 || len(res.Snapshots) > 0

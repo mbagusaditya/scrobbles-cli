@@ -2,9 +2,12 @@ package cmd
 
 import (
 	"fmt"
+	"os"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/mbagusaditya/scrobbles-cli/internal/output"
 	"github.com/mbagusaditya/scrobbles-cli/internal/period"
 	"github.com/mbagusaditya/scrobbles-cli/internal/service"
 	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
@@ -28,6 +31,14 @@ var (
 	historyPage      int
 	historyReverse   bool
 )
+
+type historyJSONItem struct {
+	ID       string `json:"id"`
+	PlayedAt string `json:"played_at"`
+	Artist   string `json:"artist"`
+	Track    string `json:"track"`
+	Album    string `json:"album,omitempty"`
+}
 
 var historyCmd = &cobra.Command{
 	Use:     "history",
@@ -64,10 +75,11 @@ func init() {
 
 func runHistory(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
+	format := getOutputFormat()
 
 	limit, page := normalizePagination(historyLimit, historyPage, 50, 200)
 
-	fromTime, toTime, _, err := period.ParseRange(period.Options{
+	fromTime, toTime, periodLabel, err := period.ParseRange(period.Options{
 		Date:      historyDate,
 		From:      historyFrom,
 		To:        historyTo,
@@ -100,6 +112,52 @@ func runHistory(cmd *cobra.Command, args []string) error {
 	})
 	if err != nil {
 		return humanizeError(err)
+	}
+
+	switch format {
+	case output.FormatJSON:
+		data := make([]historyJSONItem, 0, len(scrobbles))
+		for _, sc := range scrobbles {
+			album := ""
+			if sc.RawAlbum.Valid {
+				album = sc.RawAlbum.String
+			}
+			data = append(data, historyJSONItem{
+				ID:       sc.ID,
+				PlayedAt: sc.PlayedAt.Format(time.RFC3339),
+				Artist:   sc.RawArtist,
+				Track:    sc.RawTitle,
+				Album:    album,
+			})
+		}
+		var p *output.Period
+		if periodLabel != "" || !fromTime.IsZero() || !toTime.IsZero() {
+			p = &output.Period{Label: periodLabel}
+			if !fromTime.IsZero() {
+				p.From = fromTime.Format(time.RFC3339)
+			}
+			if !toTime.IsZero() {
+				p.To = toTime.Format(time.RFC3339)
+			}
+		}
+		return output.WriteEnvelope(os.Stdout, "history", p, data)
+
+	case output.FormatCSV:
+		headers := []string{"played_at", "artist", "track", "album"}
+		rows := make([][]string, 0, len(scrobbles))
+		for _, sc := range scrobbles {
+			album := ""
+			if sc.RawAlbum.Valid {
+				album = sc.RawAlbum.String
+			}
+			rows = append(rows, []string{
+				sc.PlayedAt.Format(time.RFC3339),
+				sc.RawArtist,
+				sc.RawTitle,
+				album,
+			})
+		}
+		return output.WriteCSV(os.Stdout, headers, rows)
 	}
 
 	if len(scrobbles) == 0 {

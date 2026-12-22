@@ -2,12 +2,14 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 	"strconv"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/output"
 	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 )
 
@@ -16,6 +18,16 @@ var (
 	overdueMinPlays int
 	overdueLimit    int
 )
+
+type overdueJSONItem struct {
+	Rank       int    `json:"rank"`
+	Name       string `json:"name"`
+	Artist     string `json:"artist,omitempty"`
+	TotalPlays int    `json:"total_plays"`
+	LastPlayed string `json:"last_played"`
+	DaysAgo    int    `json:"days_ago"`
+	Score      int    `json:"score"`
+}
 
 var overdueCmd = &cobra.Command{
 	Use:   "overdue [track|artist]",
@@ -59,6 +71,7 @@ func init() {
 
 func runOverdue(cmd *cobra.Command, target model.OverdueTarget) error {
 	ctx := cmd.Context()
+	format := getOutputFormat()
 	limit := normalizeLimit(overdueLimit, 10, 100)
 
 	svc, err := app.OverdueService()
@@ -75,6 +88,39 @@ func runOverdue(cmd *cobra.Command, target model.OverdueTarget) error {
 	})
 	if err != nil {
 		return humanizeError(err)
+	}
+
+	switch format {
+	case output.FormatJSON:
+		data := make([]overdueJSONItem, 0, len(items))
+		for i, item := range items {
+			data = append(data, overdueJSONItem{
+				Rank:       i + 1,
+				Name:       item.Name,
+				Artist:     item.Detail,
+				TotalPlays: item.TotalPlays,
+				LastPlayed: item.LastPlayed.Format(time.RFC3339),
+				DaysAgo:    item.DaysAgo,
+				Score:      int(item.Score),
+			})
+		}
+		return output.WriteEnvelope(os.Stdout, fmt.Sprintf("overdue %s", string(target)), nil, data)
+
+	case output.FormatCSV:
+		headers := []string{"rank", "name", "artist", "total_plays", "last_played", "days_ago", "score"}
+		rows := make([][]string, 0, len(items))
+		for i, item := range items {
+			rows = append(rows, []string{
+				strconv.Itoa(i + 1),
+				item.Name,
+				item.Detail,
+				strconv.Itoa(item.TotalPlays),
+				item.LastPlayed.Format("2006-01-02"),
+				strconv.Itoa(item.DaysAgo),
+				strconv.Itoa(int(item.Score)),
+			})
+		}
+		return output.WriteCSV(os.Stdout, headers, rows)
 	}
 
 	label := "Tracks"

@@ -2,15 +2,26 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/output"
 	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 )
 
 var latestLimit int
+
+type latestJSONItem struct {
+	Rank     int    `json:"rank"`
+	PlayedAt string `json:"played_at"`
+	Name     string `json:"name"`
+	Artist   string `json:"artist,omitempty"`
+}
 
 var latestCmd = &cobra.Command{
 	Use:   "latest [track|artist|album]",
@@ -58,6 +69,7 @@ func init() {
 
 func runLatest(cmd *cobra.Command, targetType string) error {
 	ctx := cmd.Context()
+	format := getOutputFormat()
 	limit := normalizeLimit(latestLimit, 10, 100)
 
 	latestSvc, err := app.LatestService()
@@ -77,6 +89,33 @@ func runLatest(cmd *cobra.Command, targetType string) error {
 
 	if err != nil {
 		return humanizeError(err)
+	}
+
+	switch format {
+	case output.FormatJSON:
+		data := make([]latestJSONItem, 0, len(items))
+		for i, item := range items {
+			data = append(data, latestJSONItem{
+				Rank:     i + 1,
+				PlayedAt: item.PlayedAt.Format(time.RFC3339),
+				Name:     item.Name,
+				Artist:   item.Detail,
+			})
+		}
+		return output.WriteEnvelope(os.Stdout, fmt.Sprintf("latest %s", strings.ToLower(targetType)), nil, data)
+
+	case output.FormatCSV:
+		headers := []string{"rank", "played_at", "name", "artist"}
+		rows := make([][]string, 0, len(items))
+		for i, item := range items {
+			rows = append(rows, []string{
+				strconv.Itoa(i + 1),
+				item.PlayedAt.Format(time.RFC3339),
+				item.Name,
+				item.Detail,
+			})
+		}
+		return output.WriteCSV(os.Stdout, headers, rows)
 	}
 
 	if len(items) == 0 {

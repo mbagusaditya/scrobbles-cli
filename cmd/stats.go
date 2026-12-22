@@ -2,12 +2,14 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/output"
 	"github.com/mbagusaditya/scrobbles-cli/internal/period"
 	"github.com/mbagusaditya/scrobbles-cli/internal/service"
 	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
@@ -28,6 +30,12 @@ var (
 	statsBy        string
 	statsCompare   bool
 )
+
+type statsJSONResponse struct {
+	Stats      *model.StatsResult `json:"stats"`
+	ComparedTo *output.Period     `json:"compared_to,omitempty"`
+	PrevStats  *model.StatsResult `json:"prev_stats,omitempty"`
+}
 
 var statsCmd = &cobra.Command{
 	Use:   "stats",
@@ -63,6 +71,10 @@ func init() {
 
 func runStats(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
+	format := getOutputFormat()
+	if format == output.FormatCSV {
+		return output.UnsupportedCSVError("stats")
+	}
 
 	granularity, err := service.ParseStatsGranularity(statsBy)
 	if err != nil {
@@ -119,6 +131,26 @@ func runStats(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return humanizeError(err)
 		}
+	}
+
+	if format == output.FormatJSON {
+		p := &output.Period{Label: periodLabel}
+		if !fromTime.IsZero() {
+			p.From = fromTime.Format(time.RFC3339)
+		}
+		if !toTime.IsZero() {
+			p.To = toTime.Format(time.RFC3339)
+		}
+		resp := statsJSONResponse{Stats: stats}
+		if statsCompare && prevStats != nil {
+			resp.ComparedTo = &output.Period{
+				Label: prevLabel,
+				From:  prevFrom.Format(time.RFC3339),
+				To:    prevTo.Format(time.RFC3339),
+			}
+			resp.PrevStats = prevStats
+		}
+		return output.WriteEnvelope(os.Stdout, "stats", p, resp)
 	}
 
 	fmt.Println(ui.Header("Scrobbles Statistics"))

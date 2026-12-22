@@ -2,11 +2,14 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/output"
 	"github.com/mbagusaditya/scrobbles-cli/internal/period"
 	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 )
@@ -64,6 +67,10 @@ func init() {
 
 func runInfo(cmd *cobra.Command, targetType, query string) error {
 	ctx := cmd.Context()
+	format := getOutputFormat()
+	if format == output.FormatCSV {
+		return output.UnsupportedCSVError("info")
+	}
 
 	fromTime, toTime, periodLabel, err := period.ParseDateRange(infoFrom, infoTo)
 	if err != nil {
@@ -94,6 +101,17 @@ func runInfo(cmd *cobra.Command, targetType, query string) error {
 
 	if err != nil {
 		return humanizeError(err)
+	}
+
+	if format == output.FormatJSON {
+		p := &output.Period{Label: periodLabel}
+		if !fromTime.IsZero() {
+			p.From = fromTime.Format(time.RFC3339)
+		}
+		if !toTime.IsZero() {
+			p.To = toTime.Format(time.RFC3339)
+		}
+		return output.WriteEnvelope(os.Stdout, fmt.Sprintf("info %s", strings.ToLower(targetType)), p, res)
 	}
 
 	fmt.Println(ui.Header(fmt.Sprintf("%s Info: %s", res.Type, res.Name)))

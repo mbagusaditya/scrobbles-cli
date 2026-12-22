@@ -2,11 +2,13 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 	"strconv"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
+	"github.com/mbagusaditya/scrobbles-cli/internal/output"
 	"github.com/mbagusaditya/scrobbles-cli/internal/service"
 	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 )
@@ -16,6 +18,14 @@ var (
 	durArtist      string
 	durTrackID     string
 )
+
+type durationMissingJSONItem struct {
+	Rank   int    `json:"rank"`
+	ID     string `json:"id"`
+	Artist string `json:"artist"`
+	Title  string `json:"title"`
+	Album  string `json:"album,omitempty"`
+}
 
 var durationCmd = &cobra.Command{
 	Use:   "duration [list|set|clear]",
@@ -62,6 +72,7 @@ func init() {
 
 func runDurationList(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
+	format := getOutputFormat()
 	svc, err := app.DurationService()
 	if err != nil {
 		return humanizeError(err)
@@ -70,6 +81,35 @@ func runDurationList(cmd *cobra.Command, args []string) error {
 	tracks, err := svc.ListMissing(ctx)
 	if err != nil {
 		return humanizeError(err)
+	}
+
+	switch format {
+	case output.FormatJSON:
+		items := make([]durationMissingJSONItem, 0, len(tracks))
+		for i, t := range tracks {
+			items = append(items, durationMissingJSONItem{
+				Rank:   i + 1,
+				ID:     t.ID,
+				Artist: t.ArtistName,
+				Title:  t.Title,
+				Album:  t.AlbumName,
+			})
+		}
+		return output.WriteEnvelope(os.Stdout, "duration list", nil, items)
+
+	case output.FormatCSV:
+		headers := []string{"rank", "id", "artist", "title", "album"}
+		rows := make([][]string, 0, len(tracks))
+		for i, t := range tracks {
+			rows = append(rows, []string{
+				strconv.Itoa(i + 1),
+				t.ID,
+				t.ArtistName,
+				t.Title,
+				t.AlbumName,
+			})
+		}
+		return output.WriteCSV(os.Stdout, headers, rows)
 	}
 
 	fmt.Println(ui.Header("Tracks Missing Duration"))
