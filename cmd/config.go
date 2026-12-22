@@ -23,7 +23,9 @@ Examples:
   scrobbles config source=LASTFM
   scrobbles config listenbrainz.username=alice
   scrobbles config tealfm.identifier=alice.bsky.social
-  scrobbles config rocksky.identifier=alice.bsky.social`,
+  scrobbles config rocksky.identifier=alice.bsky.social
+  scrobbles config db.path=/path/to/scrobbles.db
+  scrobbles config db.path=`,
 	RunE: runConfig,
 }
 
@@ -38,7 +40,7 @@ func runConfig(cmd *cobra.Command, args []string) error {
 	}
 
 	if len(args) == 0 {
-		printActiveConfig(cfg.ConfigFilePath, cfg.Source,
+		printActiveConfig(cfg.ConfigFilePath, cfg.LocalDBPath, cfg.LocalDBSource, cfg.Source,
 			cfg.ListenBrainz.Username, cfg.ListenBrainz.Token,
 			cfg.TealFM.Identifier, cfg.TealFM.PDSURL,
 			cfg.Rocksky.Identifier, cfg.Rocksky.PDSURL,
@@ -60,10 +62,17 @@ func runConfig(cmd *cobra.Command, args []string) error {
 		}
 
 		displayVal := val
-		if strings.Contains(strings.ToLower(key), "token") || strings.Contains(strings.ToLower(key), "key") || strings.Contains(strings.ToLower(key), "secret") {
+		normKey := strings.ToLower(key)
+		if normKey == "db.path" || normKey == "local_db_path" {
+			if val == "" {
+				displayVal = fmt.Sprintf("(unset → %s)", cfg.LocalDBPath)
+			} else {
+				displayVal = cfg.LocalDBPath
+			}
+		} else if strings.Contains(normKey, "token") || strings.Contains(normKey, "key") || strings.Contains(normKey, "secret") {
 			displayVal = maskSecret(val)
 		}
-		fmt.Println(ui.StatusLine("Updated "+strings.ToLower(key), displayVal, ui.StatusSuccess))
+		fmt.Println(ui.StatusLine("Updated "+normKey, displayVal, ui.StatusSuccess))
 
 		if strings.EqualFold(key, "source") && strings.EqualFold(val, provider.SourceLastFM) {
 			fmt.Println(ui.Tip("Last.fm user.getRecentTracks requires an active Last.fm Pro subscription (API error 33 otherwise)."))
@@ -73,15 +82,21 @@ func runConfig(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func printActiveConfig(path, source, lbUser, lbToken, tealID, tealPDS, rockID, rockPDS, lfmUser, lfmKey string) {
+func printActiveConfig(path, localDBPath, localDBSource, source, lbUser, lbToken, tealID, tealPDS, rockID, rockPDS, lfmUser, lfmKey string) {
 	sourceVal := source
 	if source == provider.SourceLastFM {
 		sourceVal += " (Pro Only for recent tracks)"
 	}
 
+	localDBVal := localDBPath
+	if localDBSource != "" {
+		localDBVal = fmt.Sprintf("%s (%s)", localDBPath, localDBSource)
+	}
+
 	fmt.Println(ui.Header("Provider Configuration"))
 	fmt.Println(ui.KeyValues([]ui.KV{
 		{Label: "Config File", Value: path},
+		{Label: "Local DB", Value: localDBVal},
 		{Label: "Active Source", Value: sourceVal, Highlight: true},
 	}))
 

@@ -34,8 +34,13 @@ type LastFMConfig struct {
 	SharedSecret string `json:"shared_secret,omitempty"`
 }
 
+type DBConfig struct {
+	Path string `json:"path,omitempty"`
+}
+
 type FileConfig struct {
 	Source       string             `json:"source"`
+	DB           *DBConfig          `json:"db,omitempty"`
 	ListenBrainz ListenBrainzConfig `json:"listenbrainz"`
 	TealFM       TealFMConfig       `json:"tealfm"`
 	Rocksky      RockskyConfig      `json:"rocksky"`
@@ -45,10 +50,12 @@ type FileConfig struct {
 type Config struct {
 	ConfigFilePath    string
 	LocalDBPath       string
+	LocalDBSource     string
 	DatabaseURL       string
 	DatabaseAuthToken string
 
 	Source       string
+	DB           DBConfig
 	ListenBrainz ListenBrainzConfig
 	TealFM       TealFMConfig
 	Rocksky      RockskyConfig
@@ -79,17 +86,20 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
-	localPath := strings.TrimSpace(os.Getenv("LOCAL_DB_PATH"))
-	if localPath == "" {
-		localPath = defaultLocalDBPath()
+	var dbCfg DBConfig
+	if fileCfg.DB != nil {
+		dbCfg = *fileCfg.DB
 	}
+	localPath, localSource := resolveLocalDBPath(dbCfg.Path)
 
 	cfg := &Config{
 		ConfigFilePath:    cfgPath,
 		LocalDBPath:       localPath,
+		LocalDBSource:     localSource,
 		DatabaseURL:       strings.TrimSpace(os.Getenv("DATABASE_URL")),
 		DatabaseAuthToken: strings.TrimSpace(os.Getenv("DATABASE_AUTH_TOKEN")),
 		Source:            strings.ToUpper(strings.TrimSpace(fileCfg.Source)),
+		DB:                dbCfg,
 		ListenBrainz:      fileCfg.ListenBrainz,
 		TealFM:            fileCfg.TealFM,
 		Rocksky:           fileCfg.Rocksky,
@@ -149,8 +159,14 @@ func (c *Config) Save() error {
 		return fmt.Errorf("failed to create config directory: %w", err)
 	}
 
+	var dbCfg *DBConfig
+	if p := strings.TrimSpace(c.DB.Path); p != "" {
+		dbCfg = &DBConfig{Path: p}
+	}
+
 	fc := FileConfig{
 		Source:       strings.ToUpper(strings.TrimSpace(c.Source)),
+		DB:           dbCfg,
 		ListenBrainz: c.ListenBrainz,
 		TealFM:       c.TealFM,
 		Rocksky:      c.Rocksky,
@@ -183,6 +199,9 @@ func (c *Config) Set(key, value string) error {
 		default:
 			return fmt.Errorf("unsupported source %q (valid options: LISTENBRAINZ, TEALFM, ROCKSKY, LASTFM)", value)
 		}
+	case "db.path", "local_db_path":
+		c.DB.Path = val
+		c.LocalDBPath, c.LocalDBSource = resolveLocalDBPath(c.DB.Path)
 	case "listenbrainz.username", "listenbrainz_username":
 		c.ListenBrainz.Username = val
 	case "listenbrainz.token", "listenbrainz_token":
@@ -256,6 +275,31 @@ func applyEnvFallbacks(cfg *Config) {
 	if cfg.LastFM.SharedSecret == "" {
 		cfg.LastFM.SharedSecret = strings.TrimSpace(os.Getenv("LASTFM_SHARED_SECRET"))
 	}
+}
+
+func resolveLocalDBPath(fileDBPath string) (string, string) {
+	if p := strings.TrimSpace(fileDBPath); p != "" {
+		return expandHomePath(p), "config.json"
+	}
+	if p := strings.TrimSpace(os.Getenv("LOCAL_DB_PATH")); p != "" {
+		return expandHomePath(p), "LOCAL_DB_PATH env"
+	}
+	return defaultLocalDBPath(), "default"
+}
+
+func expandHomePath(p string) string {
+	if p == "~" {
+		if home, err := os.UserHomeDir(); err == nil {
+			return home
+		}
+		return p
+	}
+	if strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, p[2:])
+		}
+	}
+	return p
 }
 
 func defaultLocalDBPath() string {
