@@ -21,74 +21,62 @@ A fast, modular command-line tool written in Go to sync, normalize, enrich, and 
 
 ## Installation
 
-### Pre-built Binaries (GitHub Releases)
+### Quick Install (Recommended)
 
-Download the latest archive for your platform from the [Releases](https://github.com/mbagusaditya/scrobbles-cli/releases) page:
-
-- **Linux / macOS:** `scrobbles-cli_<version>_<os>_<arch>.tar.gz` (`amd64` / `arm64`)
-- **Windows:** `scrobbles-cli_<version>_windows_amd64.zip`
-
-**Linux / macOS example:**
+**Linux / macOS:**
 
 ```bash
-# Replace VERSION (e.g. 3.1.0), OS (linux or darwin), and ARCH (amd64 or arm64)
-VERSION="3.1.0"
-OS="linux"
-ARCH="amd64"
-
-curl -LO "https://github.com/mbagusaditya/scrobbles-cli/releases/download/v${VERSION}/scrobbles-cli_${VERSION}_${OS}_${ARCH}.tar.gz"
-tar -xzf "scrobbles-cli_${VERSION}_${OS}_${ARCH}.tar.gz" scrobbles
-mkdir -p ~/.local/bin
-mv scrobbles ~/.local/bin/
-
+curl -fsSL https://raw.githubusercontent.com/mbagusaditya/scrobbles-cli/main/scripts/install.sh | sh
 ```
 
-If `~/.local/bin` is not in your `$PATH`, add this line to `~/.bashrc` or `~/.zshrc`:
+Install a specific version:
 
 ```bash
-export PATH="$HOME/.local/bin:$PATH"
-
+VERSION=v3.3.1 curl -fsSL https://raw.githubusercontent.com/mbagusaditya/scrobbles-cli/main/scripts/install.sh | sh
 ```
 
-**Verify checksum (optional):**
+**Windows (PowerShell):**
 
-```bash
-curl -LO "https://github.com/mbagusaditya/scrobbles-cli/releases/download/v${VERSION}/checksums.txt"
-sha256sum -c checksums.txt --ignore-missing
-
+```powershell
+irm https://raw.githubusercontent.com/mbagusaditya/scrobbles-cli/main/scripts/install.ps1 | iex
 ```
 
-**Windows:** Extract `scrobbles-cli_<version>_windows_amd64.zip` and move `scrobbles.exe` to a directory in your `PATH`.
+Both installers download the latest pre-built archive from GitHub Releases, verify its SHA-256 checksum against `checksums.txt`, and place the binary into `~/.local/bin/scrobbles` (Linux/macOS) or `%LOCALAPPDATA%\Programs\scrobbles\scrobbles.exe` (Windows).
 
 Verify the installation:
 
 ```bash
 scrobbles version
-
 ```
 
 _(Once installed, you can check for or install newer releases with `scrobbles update`.)_
+
+### Manual Download (GitHub Releases)
+
+Download the archive for your platform from the [Releases](https://github.com/mbagusaditya/scrobbles-cli/releases) page:
+
+- **Linux / macOS:** `scrobbles-cli_<version>_<os>_<arch>.tar.gz` (`amd64` / `arm64`)
+- **Windows:** `scrobbles-cli_<version>_windows_amd64.zip`
+
+Extract the binary and move it to a directory in your `PATH` (e.g. `~/.local/bin/` on Linux/macOS).
 
 ### Build from Source
 
 Make sure you have Go and Git installed.
 
 ```bash
-git clone [https://github.com/mbagusaditya/scrobbles-cli.git](https://github.com/mbagusaditya/scrobbles-cli.git)
+git clone https://github.com/mbagusaditya/scrobbles-cli.git
 cd scrobbles-cli
-chmod +x build.sh
-./build.sh
-
+./scripts/build.sh
 ```
 
-`build.sh` sets up the XDG config directory (`~/.config/scrobbles/`), compiles the binary with Git version metadata, and installs it to `~/.local/bin/scrobbles`.
+`scripts/build.sh` sets up the XDG config directory (`~/.config/scrobbles/`), compiles the binary with Git version metadata, and installs it to `~/.local/bin/scrobbles`.
 
 ### Manual Build
 
 ```bash
 go build -o scrobbles .
 mv scrobbles ~/.local/bin/
-
 ```
 
 ## Configuration
@@ -113,7 +101,6 @@ scrobbles config source=ROCKSKY rocksky.identifier=yourname.bsky.social
 
 # Optional Last.fm credentials (metadata enrichment / legacy sync)
 scrobbles config lastfm.api_key=your_lastfm_api_key lastfm.username=your_lastfm_username
-
 ```
 
 | JSON Key (`config.json`) | Environment Variable    | Description                                                                  |
@@ -144,7 +131,6 @@ scrobbles overdue                        # Forgotten favorites
 scrobbles trajectory artist "MyGO!!!!!"  # Artist lifecycle & momentum
 scrobbles eras                           # Chronological listening eras
 scrobbles wrapped --year 2026            # Annual retrospective report
-
 ```
 
 For the full list of commands, subcommands, flags, and examples, see **[docs/commands.md](https://www.google.com/search?q=docs/commands.md)**.
