@@ -49,6 +49,9 @@ func (c *Client) FetchRecent(ctx context.Context, opts model.FetchOptions) (mode
 	}
 
 	collection, rawCursor := parseCursor(opts.Cursor)
+	if rawCursor == "" && opts.To > 0 {
+		rawCursor = atproto.SyntheticCursorForTime(opts.To)
+	}
 
 	limit := opts.Limit
 	if limit <= 0 || limit > maxPageLimit {

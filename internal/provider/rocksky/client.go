@@ -51,7 +51,12 @@ func (c *Client) FetchRecent(ctx context.Context, opts model.FetchOptions) (mode
 		limit = defaultPageLimit
 	}
 
-	statusCode, body, err := c.resolver.ListRecords(ctx, collectionScrobble, opts.Cursor, limit)
+	cursor := opts.Cursor
+	if cursor == "" && opts.To > 0 {
+		cursor = atproto.SyntheticCursorForTime(opts.To)
+	}
+
+	statusCode, body, err := c.resolver.ListRecords(ctx, collectionScrobble, cursor, limit)
 	if err != nil {
 		return model.ScrobblePage{}, fmt.Errorf("rocksky %w", err)
 	}
