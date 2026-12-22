@@ -49,6 +49,7 @@ type TrajectoryFilter struct {
 	Query       string
 	ArtistHint  string
 	Granularity TrajectoryGranularity
+	From        time.Time // Optional lower cutoff date (inclusive)
 	AsOf        time.Time // Optional upper cutoff date (inclusive); zero means current time
 	Now         time.Time
 }

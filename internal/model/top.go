@@ -7,6 +7,7 @@ type TopFilter struct {
 	To      time.Time `json:"to"`
 	Limit   int       `json:"limit"`
 	Reverse bool      `json:"reverse"`
+	Artist  string    `json:"artist,omitempty"`
 }
 
 type TopItem struct {

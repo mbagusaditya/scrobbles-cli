@@ -43,7 +43,7 @@ func (s *TopService) GetTopTracks(ctx context.Context, filter model.TopFilter) (
 		return nil, err
 	}
 
-	return s.mergeAndRankTracks(rawItems, limit, filter.Reverse), nil
+	return s.mergeAndRankTracks(rawItems, limit, filter.Reverse, filter.Artist), nil
 }
 
 // GetTopArtists retrieves top (or bottom when reversed) artists after merging artist alias variants.
@@ -116,8 +116,8 @@ func (s *TopService) CompareTop(
 		if err != nil {
 			return nil, err
 		}
-		cur = s.mergeAndRankTracks(curRaw, limit, filter.Reverse)
-		prev = s.mergeAndRankTracks(prevRaw, 0, filter.Reverse)
+		cur = s.mergeAndRankTracks(curRaw, limit, filter.Reverse, filter.Artist)
+		prev = s.mergeAndRankTracks(prevRaw, 0, filter.Reverse, prevFilter.Artist)
 		keyFn = func(item model.TopItem) string {
 			return aliasKey(item.Detail, item.Name)
 		}
@@ -182,11 +182,19 @@ func (s *TopService) mergeAndRankArtists(rawItems []model.TopItem, limit int, re
 	return results
 }
 
-func (s *TopService) mergeAndRankTracks(rawItems []model.TopItem, limit int, reverse bool) []model.TopItem {
+func (s *TopService) mergeAndRankTracks(rawItems []model.TopItem, limit int, reverse bool, artistFilter string) []model.TopItem {
+	filterKey := ""
+	if strings.TrimSpace(artistFilter) != "" {
+		filterKey = artistAliasKey(s.resolveArtist(artistFilter))
+	}
+
 	mergedMap := make(map[string]*model.TopItem, len(rawItems))
 
 	for _, raw := range rawItems {
 		canonicalArtist := s.resolveArtist(raw.Detail)
+		if filterKey != "" && artistAliasKey(canonicalArtist) != filterKey {
+			continue
+		}
 		canonicalTitle := s.resolveTrack(canonicalArtist, raw.Name)
 		key := aliasKey(canonicalArtist, canonicalTitle)
 

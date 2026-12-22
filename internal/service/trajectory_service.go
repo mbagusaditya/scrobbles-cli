@@ -78,6 +78,9 @@ func (s *TrajectoryService) GetTrajectory(ctx context.Context, filter model.Traj
 
 	err := s.repo.StreamAllScrobbles(ctx, func(row repository.TrajectoryScrobbleRow) error {
 		playedAt := time.Unix(row.PlayedAt, 0).In(loc)
+		if !filter.From.IsZero() && playedAt.Before(filter.From) {
+			return nil
+		}
 		if hasCutoff && playedAt.After(refNow) {
 			return nil
 		}

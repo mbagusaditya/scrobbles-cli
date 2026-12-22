@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
 	"github.com/mbagusaditya/scrobbles-cli/internal/output"
+	"github.com/mbagusaditya/scrobbles-cli/internal/period"
 	"github.com/mbagusaditya/scrobbles-cli/internal/service"
 	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 )
@@ -18,6 +21,9 @@ var (
 	trajectoryBy     string
 	trajectoryArtist string
 	trajectoryDate   string
+	trajectoryFrom   string
+	trajectoryTo     string
+	trajectoryCopy   bool
 )
 
 var trajectoryCmd = &cobra.Command{
@@ -54,6 +60,9 @@ func init() {
 
 	trajectoryCmd.PersistentFlags().StringVar(&trajectoryBy, "by", "month", "Timeline granularity (month or week)")
 	trajectoryCmd.PersistentFlags().StringVar(&trajectoryDate, "date", "", "Analyze history as of this date (format: YYYY-MM-DD)")
+	trajectoryCmd.PersistentFlags().StringVar(&trajectoryFrom, "from", "", "Start date boundary for timeline (format: YYYY-MM-DD)")
+	trajectoryCmd.PersistentFlags().StringVar(&trajectoryTo, "to", "", "End date boundary / as-of cutoff (format: YYYY-MM-DD)")
+	trajectoryCmd.PersistentFlags().BoolVar(&trajectoryCopy, "copy", false, "Copy the generated trajectory report to clipboard")
 	trajectoryTrackCmd.Flags().StringVarP(&trajectoryArtist, "artist", "a", "", "Disambiguate track by artist name")
 }
 
@@ -68,9 +77,20 @@ func runTrajectory(cmd *cobra.Command, target model.TrajectoryTarget, query, art
 		return fmt.Errorf("invalid --by value %q (expected month or week)", trajectoryBy)
 	}
 
-	var asOf time.Time
+	var fromTime, asOf time.Time
 	rawDate := strings.TrimSpace(trajectoryDate)
-	if rawDate != "" {
+	hasFromTo := strings.TrimSpace(trajectoryFrom) != "" || strings.TrimSpace(trajectoryTo) != ""
+	if rawDate != "" && hasFromTo {
+		return fmt.Errorf("--date cannot be combined with --from or --to")
+	}
+	if hasFromTo {
+		parsedFrom, parsedTo, _, err := period.ParseDateRange(trajectoryFrom, trajectoryTo)
+		if err != nil {
+			return err
+		}
+		fromTime = parsedFrom
+		asOf = parsedTo
+	} else if rawDate != "" {
 		parsed, err := time.ParseInLocation("2006-01-02", rawDate, time.Local)
 		if err != nil {
 			return fmt.Errorf("invalid --date %q (expected YYYY-MM-DD)", trajectoryDate)
@@ -88,6 +108,7 @@ func runTrajectory(cmd *cobra.Command, target model.TrajectoryTarget, query, art
 		Query:       query,
 		ArtistHint:  artistHint,
 		Granularity: gran,
+		From:        fromTime,
 		AsOf:        asOf,
 		Now:         time.Now(),
 	})
@@ -95,15 +116,33 @@ func runTrajectory(cmd *cobra.Command, target model.TrajectoryTarget, query, art
 		return humanizeError(err)
 	}
 
+	var outBuf bytes.Buffer
+	outWriter := io.Writer(os.Stdout)
+	if trajectoryCopy {
+		outWriter = io.MultiWriter(os.Stdout, &outBuf)
+	}
+
 	if format == output.FormatJSON {
 		var p *output.Period
-		if !res.AsOf.IsZero() {
-			p = &output.Period{
-				Label: fmt.Sprintf("as of %s", res.AsOf.Format("2006-01-02")),
-				To:    res.AsOf.Format(time.RFC3339),
+		if !fromTime.IsZero() || !res.AsOf.IsZero() {
+			p = &output.Period{}
+			if !fromTime.IsZero() {
+				p.From = fromTime.Format(time.RFC3339)
+			}
+			if !res.AsOf.IsZero() {
+				p.Label = fmt.Sprintf("as of %s", res.AsOf.Format("2006-01-02"))
+				p.To = res.AsOf.Format(time.RFC3339)
+			} else {
+				p.Label = fmt.Sprintf("Since %s", fromTime.Format("2006-01-02"))
 			}
 		}
-		return output.WriteEnvelope(os.Stdout, fmt.Sprintf("trajectory %s", string(target)), p, res)
+		if err := output.WriteEnvelope(outWriter, fmt.Sprintf("trajectory %s", string(target)), p, res); err != nil {
+			return err
+		}
+		if trajectoryCopy {
+			return copyOutput(outBuf.String(), "trajectory report", false)
+		}
+		return nil
 	}
 
 	if len(res.Ambiguous) > 0 {
@@ -153,7 +192,7 @@ func runTrajectory(cmd *cobra.Command, target model.TrajectoryTarget, query, art
 	if !res.AsOf.IsZero() {
 		heading = fmt.Sprintf("%s (as of %s)", heading, res.AsOf.Format("2006-01-02"))
 	}
-	fmt.Println(ui.Header(fmt.Sprintf("Trajectory: %s", heading)))
+	fmt.Fprintln(outWriter, ui.Header(fmt.Sprintf("Trajectory: %s", heading)))
 
 	streakText := fmt.Sprintf("%d day", res.LongestStreakDays)
 	if res.LongestStreakDays != 1 {
@@ -194,8 +233,8 @@ func runTrajectory(cmd *cobra.Command, target model.TrajectoryTarget, query, art
 		{Label: "Last 30d / Prev 30d", Value: fmt.Sprintf("%s / %s plays", formatNumber(res.Last30Plays), formatNumber(res.Prev30Plays))},
 	}
 
-	fmt.Println(ui.SectionHeading("Lifecycle Summary"))
-	fmt.Println(ui.KeyValues(rows))
+	fmt.Fprintln(outWriter, ui.SectionHeading("Lifecycle Summary"))
+	fmt.Fprintln(outWriter, ui.KeyValues(rows))
 
 	maxLabel := ui.MaxVisualWidth(len(rows), func(i int) string {
 		return rows[i].Label
@@ -210,14 +249,14 @@ func runTrajectory(cmd *cobra.Command, target model.TrajectoryTarget, query, art
 	case ui.StatusError:
 		styledStatus = ui.Error.Render(statusText)
 	}
-	fmt.Println(ui.Label.Render(ui.PadRight("Momentum", maxLabel)) + ui.Muted.Render(" : ") + styledStatus)
-	fmt.Println()
+	fmt.Fprintln(outWriter, ui.Label.Render(ui.PadRight("Momentum", maxLabel))+ui.Muted.Render(" : ")+styledStatus)
+	fmt.Fprintln(outWriter)
 
 	title := "Monthly Timeline"
 	if res.Granularity == model.TrajectoryByWeek {
 		title = "Weekly Timeline"
 	}
-	fmt.Println(ui.SectionHeading(title))
+	fmt.Fprintln(outWriter, ui.SectionHeading(title))
 
 	maxPlays := 0
 	for _, b := range res.Buckets {
@@ -240,7 +279,7 @@ func runTrajectory(cmd *cobra.Command, target model.TrajectoryTarget, query, art
 		if b.Label == res.PeakLabel && b.Plays > 0 {
 			peakMark = " " + ui.BadgeTag("PEAK")
 		}
-		fmt.Printf("%s │ %s %5s  (total: %s)%s\n",
+		fmt.Fprintf(outWriter, "%s │ %s %5s  (total: %s)%s\n",
 			ui.Label.Render(b.Label),
 			bar,
 			formatNumber(b.Plays),
@@ -249,6 +288,9 @@ func runTrajectory(cmd *cobra.Command, target model.TrajectoryTarget, query, art
 		)
 	}
 
+	if trajectoryCopy {
+		return copyOutput(outBuf.String(), "trajectory report", true)
+	}
 	return nil
 }
 

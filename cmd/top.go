@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -30,6 +32,8 @@ var (
 	topLimit     int
 	topReverse   bool
 	topCompare   bool
+	topArtist    string
+	topCopy      bool
 )
 
 type topJSONItem struct {
@@ -104,6 +108,8 @@ func init() {
 	topCmd.PersistentFlags().IntVarP(&topLimit, "limit", "n", 10, "Number of rows to display (default 10, max 100)")
 	topCmd.PersistentFlags().BoolVarP(&topReverse, "reverse", "r", false, "Sort in ascending order (least-played first)")
 	topCmd.PersistentFlags().BoolVar(&topCompare, "compare", false, "Show rank and play deltas against the immediately preceding equivalent period")
+	topCmd.PersistentFlags().BoolVar(&topCopy, "copy", false, "Copy the generated top report to clipboard")
+	topTrackCmd.Flags().StringVarP(&topArtist, "artist", "a", "", "Filter top tracks by artist name (alias-aware)")
 }
 
 func runTop(cmd *cobra.Command, targetType string) error {
@@ -142,11 +148,17 @@ func runTop(cmd *cobra.Command, targetType string) error {
 		return humanizeError(err)
 	}
 
+	artistFilter := ""
+	if targetType == "Track" {
+		artistFilter = topArtist
+	}
+
 	filter := model.TopFilter{
 		From:    fromTime,
 		To:      toTime,
 		Limit:   limit,
 		Reverse: topReverse,
+		Artist:  artistFilter,
 	}
 
 	var items []model.TopItem
@@ -156,6 +168,7 @@ func runTop(cmd *cobra.Command, targetType string) error {
 			To:      prevTo,
 			Limit:   limit,
 			Reverse: topReverse,
+			Artist:  artistFilter,
 		}
 		items, err = topSvc.CompareTop(ctx, targetType, filter, prevFilter)
 	} else {
@@ -171,6 +184,12 @@ func runTop(cmd *cobra.Command, targetType string) error {
 
 	if err != nil {
 		return humanizeError(err)
+	}
+
+	var outBuf bytes.Buffer
+	outWriter := io.Writer(os.Stdout)
+	if topCopy {
+		outWriter = io.MultiWriter(os.Stdout, &outBuf)
 	}
 
 	switch format {
@@ -209,7 +228,13 @@ func runTop(cmd *cobra.Command, targetType string) error {
 		if !toTime.IsZero() {
 			p.To = toTime.Format(time.RFC3339)
 		}
-		return output.WriteEnvelope(os.Stdout, fmt.Sprintf("top %s", strings.ToLower(targetType)), p, data)
+		if err := output.WriteEnvelope(outWriter, fmt.Sprintf("top %s", strings.ToLower(targetType)), p, data); err != nil {
+			return err
+		}
+		if topCopy {
+			return copyOutput(outBuf.String(), fmt.Sprintf("top %ss", strings.ToLower(targetType)), false)
+		}
+		return nil
 
 	case output.FormatCSV:
 		headers := []string{"rank", "name", "artist", "count"}
@@ -229,21 +254,33 @@ func runTop(cmd *cobra.Command, targetType string) error {
 			}
 			rows = append(rows, row)
 		}
-		return output.WriteCSV(os.Stdout, headers, rows)
+		if err := output.WriteCSV(outWriter, headers, rows); err != nil {
+			return err
+		}
+		if topCopy {
+			return copyOutput(outBuf.String(), fmt.Sprintf("top %ss", strings.ToLower(targetType)), false)
+		}
+		return nil
 	}
 
 	heading := fmt.Sprintf("Top %d %ss", limit, targetType)
 	if topReverse {
 		heading = fmt.Sprintf("Bottom %d %ss", limit, targetType)
 	}
-	fmt.Println(ui.Header(fmt.Sprintf("%s (%s)", heading, periodLabel)))
+	if artistFilter != "" {
+		heading = fmt.Sprintf("%s — %s", heading, artistFilter)
+	}
+	fmt.Fprintln(outWriter, ui.Header(fmt.Sprintf("%s (%s)", heading, periodLabel)))
 	if topCompare {
-		fmt.Println(ui.StatusLine("Compared To", prevLabel, ui.StatusNeutral))
-		fmt.Println()
+		fmt.Fprintln(outWriter, ui.StatusLine("Compared To", prevLabel, ui.StatusNeutral))
+		fmt.Fprintln(outWriter)
 	}
 
 	if len(items) == 0 {
-		fmt.Println(ui.Empty("No scrobble records found for this period."))
+		fmt.Fprintln(outWriter, ui.Empty("No scrobble records found for this period."))
+		if topCopy {
+			return copyOutput(outBuf.String(), fmt.Sprintf("top %ss", strings.ToLower(targetType)), true)
+		}
 		return nil
 	}
 
@@ -287,7 +324,10 @@ func runTop(cmd *cobra.Command, targetType string) error {
 		tbl.AddRow(row...)
 	}
 
-	fmt.Println(tbl.String())
+	fmt.Fprintln(outWriter, tbl.String())
+	if topCopy {
+		return copyOutput(outBuf.String(), fmt.Sprintf("top %ss", strings.ToLower(targetType)), true)
+	}
 	return nil
 }
 

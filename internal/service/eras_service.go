@@ -69,7 +69,7 @@ func (s *ErasService) DetectEras(ctx context.Context, filter model.EraFilter) (*
 	globalTrackPlays := make(map[string]int)
 	globalTotalPlays := 0
 
-	err := s.repo.StreamAllScrobbles(ctx, func(row repository.ErasScrobbleRow) error {
+	err := s.repo.StreamAllScrobbles(ctx, filter.From, filter.To, func(row repository.ErasScrobbleRow) error {
 		canonicalArtist := s.resolveArtist(row.RawArtist)
 		canonicalTitle := s.resolveTrack(canonicalArtist, row.RawTitle)
 		playedAt := time.Unix(row.PlayedAt, 0).In(loc)

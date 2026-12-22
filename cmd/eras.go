@@ -6,11 +6,13 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
 	"github.com/mbagusaditya/scrobbles-cli/internal/output"
+	"github.com/mbagusaditya/scrobbles-cli/internal/period"
 	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 )
 
@@ -18,6 +20,9 @@ var (
 	erasBy       string
 	erasMinPlays int
 	erasTop      int
+	erasDate     string
+	erasFrom     string
+	erasTo       string
 	erasCopy     bool
 )
 
@@ -36,6 +41,9 @@ func init() {
 	erasCmd.Flags().StringVar(&erasBy, "by", "month", "Period granularity for era detection (month or week)")
 	erasCmd.Flags().IntVar(&erasMinPlays, "min-plays", 0, "Ignore periods with fewer plays than this threshold")
 	erasCmd.Flags().IntVar(&erasTop, "top", 3, "Number of top and signature tracks to show per era")
+	erasCmd.Flags().StringVar(&erasDate, "date", "", "Date range builder (e.g., \"2025\", \"2025-01 +6m\")")
+	erasCmd.Flags().StringVar(&erasFrom, "from", "", "Start date boundary (format: YYYY-MM-DD)")
+	erasCmd.Flags().StringVar(&erasTo, "to", "", "End date boundary (format: YYYY-MM-DD)")
 	erasCmd.Flags().BoolVar(&erasCopy, "copy", false, "Copy the generated eras report (JSON or plain text) to clipboard")
 }
 
@@ -56,12 +64,23 @@ func runEras(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("invalid --top value %d (must be >= 1)", erasTop)
 	}
 
+	fromTime, toTime, periodLabel, err := period.ParseRange(period.Options{
+		Date: erasDate,
+		From: erasFrom,
+		To:   erasTo,
+	})
+	if err != nil {
+		return err
+	}
+
 	svc, err := app.ErasService()
 	if err != nil {
 		return humanizeError(err)
 	}
 
 	res, err := svc.DetectEras(cmd.Context(), model.EraFilter{
+		From:        fromTime,
+		To:          toTime,
 		Granularity: gran,
 		MinPlays:    erasMinPlays,
 		Top:         erasTop,
@@ -76,7 +95,17 @@ func runEras(cmd *cobra.Command, args []string) error {
 		if erasCopy {
 			outWriter = io.MultiWriter(os.Stdout, &outBuf)
 		}
-		if err := output.WriteEnvelope(outWriter, "eras", nil, res); err != nil {
+		var p *output.Period
+		if !fromTime.IsZero() || !toTime.IsZero() {
+			p = &output.Period{Label: periodLabel}
+			if !fromTime.IsZero() {
+				p.From = fromTime.Format(time.RFC3339)
+			}
+			if !toTime.IsZero() {
+				p.To = toTime.Format(time.RFC3339)
+			}
+		}
+		if err := output.WriteEnvelope(outWriter, "eras", p, res); err != nil {
 			return err
 		}
 	} else {

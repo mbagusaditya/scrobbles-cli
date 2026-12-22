@@ -12,6 +12,8 @@ const (
 
 // EraFilter configures era detection and output sizing.
 type EraFilter struct {
+	From        time.Time
+	To          time.Time
 	Granularity EraGranularity
 	MinPlays    int
 	Top         int

@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -29,6 +31,7 @@ var (
 	statsLastYear  bool
 	statsBy        string
 	statsCompare   bool
+	statsCopy      bool
 )
 
 type statsJSONResponse struct {
@@ -67,6 +70,7 @@ func init() {
 	statsCmd.Flags().BoolVar(&statsLastYear, "last-year", false, "Previous calendar year statistics")
 	statsCmd.Flags().StringVar(&statsBy, "by", "", "Breakdown grouping interval: hour, day, week, month, or year (default: auto)")
 	statsCmd.Flags().BoolVar(&statsCompare, "compare", false, "Compare metrics against the immediately preceding equivalent period")
+	statsCmd.Flags().BoolVar(&statsCopy, "copy", false, "Copy the generated stats report to clipboard")
 }
 
 func runStats(cmd *cobra.Command, args []string) error {
@@ -133,6 +137,12 @@ func runStats(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	var outBuf bytes.Buffer
+	outWriter := io.Writer(os.Stdout)
+	if statsCopy {
+		outWriter = io.MultiWriter(os.Stdout, &outBuf)
+	}
+
 	if format == output.FormatJSON {
 		p := &output.Period{Label: periodLabel}
 		if !fromTime.IsZero() {
@@ -150,18 +160,27 @@ func runStats(cmd *cobra.Command, args []string) error {
 			}
 			resp.PrevStats = prevStats
 		}
-		return output.WriteEnvelope(os.Stdout, "stats", p, resp)
+		if err := output.WriteEnvelope(outWriter, "stats", p, resp); err != nil {
+			return err
+		}
+		if statsCopy {
+			return copyOutput(outBuf.String(), "stats report", false)
+		}
+		return nil
 	}
 
-	fmt.Println(ui.Header("Scrobbles Statistics"))
+	fmt.Fprintln(outWriter, ui.Header("Scrobbles Statistics"))
 
 	if stats.TotalScrobbles == 0 {
-		fmt.Println(ui.StatusLine("Period", periodLabel, ui.StatusNeutral))
+		fmt.Fprintln(outWriter, ui.StatusLine("Period", periodLabel, ui.StatusNeutral))
 		if statsCompare {
-			fmt.Println(ui.StatusLine("Compared To", prevLabel, ui.StatusNeutral))
+			fmt.Fprintln(outWriter, ui.StatusLine("Compared To", prevLabel, ui.StatusNeutral))
 		}
-		fmt.Println()
-		fmt.Println(ui.Empty("No scrobble records found for this period."))
+		fmt.Fprintln(outWriter)
+		fmt.Fprintln(outWriter, ui.Empty("No scrobble records found for this period."))
+		if statsCopy {
+			return copyOutput(outBuf.String(), "stats report", true)
+		}
 		return nil
 	}
 
@@ -174,11 +193,11 @@ func runStats(cmd *cobra.Command, args []string) error {
 			stats.FirstScrobble.Format("2006-01-02"),
 			stats.LastScrobble.Format("2006-01-02"))
 	}
-	fmt.Println(ui.StatusLine("Period", displayPeriod, ui.StatusNeutral))
+	fmt.Fprintln(outWriter, ui.StatusLine("Period", displayPeriod, ui.StatusNeutral))
 	if statsCompare {
-		fmt.Println(ui.StatusLine("Compared To", prevLabel, ui.StatusNeutral))
+		fmt.Fprintln(outWriter, ui.StatusLine("Compared To", prevLabel, ui.StatusNeutral))
 	}
-	fmt.Println()
+	fmt.Fprintln(outWriter)
 
 	var timeLabel, timeValue string
 	if stats.ActualDurationCount == stats.TotalScrobbles || stats.ActualDurationRatio >= 99.95 {
@@ -229,9 +248,9 @@ func runStats(cmd *cobra.Command, args []string) error {
 		})
 	}
 
-	fmt.Println(ui.SectionHeading("Overview"))
-	fmt.Println(ui.KeyValues(overviewRows))
-	fmt.Println()
+	fmt.Fprintln(outWriter, ui.SectionHeading("Overview"))
+	fmt.Fprintln(outWriter, ui.KeyValues(overviewRows))
+	fmt.Fprintln(outWriter)
 
 	habitRows := make([]ui.KV, 0, 6)
 	if stats.TotalDays > 1 {
@@ -277,15 +296,15 @@ func runStats(cmd *cobra.Command, args []string) error {
 		})
 	}
 
-	fmt.Println(ui.SectionHeading("Listening Habit"))
-	fmt.Println(ui.KeyValues(habitRows))
+	fmt.Fprintln(outWriter, ui.SectionHeading("Listening Habit"))
+	fmt.Fprintln(outWriter, ui.KeyValues(habitRows))
 
 	if len(stats.Dayparts) > 0 {
-		renderStatsBarSection("Time of Day", stats.Dayparts, stats.TotalScrobbles, 20)
+		renderStatsBarSection(outWriter, "Time of Day", stats.Dayparts, stats.TotalScrobbles, 20)
 	}
 
 	if len(stats.DayOfWeek) > 0 {
-		renderStatsBarSection("Day of Week", stats.DayOfWeek, stats.TotalScrobbles, 20)
+		renderStatsBarSection(outWriter, "Day of Week", stats.DayOfWeek, stats.TotalScrobbles, 20)
 	}
 
 	if len(stats.Breakdown) > 0 {
@@ -293,9 +312,12 @@ func runStats(cmd *cobra.Command, args []string) error {
 		if title == "" {
 			title = "Breakdown"
 		}
-		renderStatsBarSection(title, stats.Breakdown, 0, 28)
+		renderStatsBarSection(outWriter, title, stats.Breakdown, 0, 28)
 	}
 
+	if statsCopy {
+		return copyOutput(outBuf.String(), "stats report", true)
+	}
 	return nil
 }
 
@@ -316,9 +338,9 @@ func formatDeltaPct(cur, prev float64) string {
 	return ui.Muted.Render("(0.0%)")
 }
 
-func renderStatsBarSection(title string, buckets []model.StatsBreakdownBucket, shareTotal int, maxBarWidth int) {
-	fmt.Println()
-	fmt.Println(ui.SectionHeading(title))
+func renderStatsBarSection(w io.Writer, title string, buckets []model.StatsBreakdownBucket, shareTotal int, maxBarWidth int) {
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, ui.SectionHeading(title))
 
 	maxCount := 0
 	labelWidth := ui.MaxVisualWidth(len(buckets), func(i int) string {
@@ -345,9 +367,9 @@ func renderStatsBarSection(title string, buckets []model.StatsBreakdownBucket, s
 
 		if shareTotal > 0 {
 			pct := (float64(b.Count) / float64(shareTotal)) * 100.0
-			fmt.Printf("%s %s %s %s %s\n", label, sep, bar, countStr, ui.Muted.Render(fmt.Sprintf("(%4.1f%%)", pct)))
+			fmt.Fprintf(w, "%s %s %s %s %s\n", label, sep, bar, countStr, ui.Muted.Render(fmt.Sprintf("(%4.1f%%)", pct)))
 		} else {
-			fmt.Printf("%s %s %s %s\n", label, sep, bar, ui.Value.Render(formatNumber(b.Count)))
+			fmt.Fprintf(w, "%s %s %s %s\n", label, sep, bar, ui.Value.Render(formatNumber(b.Count)))
 		}
 	}
 }

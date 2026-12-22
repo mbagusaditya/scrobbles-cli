@@ -15,6 +15,8 @@ import (
 
 var (
 	durListMissing bool
+	durListLimit   int
+	durListPage    int
 	durArtist      string
 	durTrackID     string
 )
@@ -62,6 +64,8 @@ func init() {
 	durationCmd.AddCommand(durationClearCmd)
 
 	durationListCmd.Flags().BoolVar(&durListMissing, "missing", false, "Show active tracks with NULL or <= 0 duration_ms")
+	durationListCmd.Flags().IntVarP(&durListLimit, "limit", "n", 50, "Number of entries per page (default 50, max 200)")
+	durationListCmd.Flags().IntVarP(&durListPage, "page", "p", 1, "Page number (default 1)")
 
 	durationSetCmd.Flags().StringVarP(&durArtist, "artist", "a", "", "Disambiguate track by exact artist name")
 	durationSetCmd.Flags().StringVar(&durTrackID, "id", "", "Target track by exact UUID")
@@ -73,6 +77,8 @@ func init() {
 func runDurationList(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
 	format := getOutputFormat()
+	limit, page := normalizePagination(durListLimit, durListPage, 50, 200)
+
 	svc, err := app.DurationService()
 	if err != nil {
 		return humanizeError(err)
@@ -83,12 +89,27 @@ func runDurationList(cmd *cobra.Command, args []string) error {
 		return humanizeError(err)
 	}
 
+	totalItems := len(tracks)
+	totalPages := 0
+	if totalItems > 0 {
+		totalPages = (totalItems + limit - 1) / limit
+	}
+	startIdx := (page - 1) * limit
+	var paged []model.DurationTrack
+	if startIdx < totalItems {
+		endIdx := startIdx + limit
+		if endIdx > totalItems {
+			endIdx = totalItems
+		}
+		paged = tracks[startIdx:endIdx]
+	}
+
 	switch format {
 	case output.FormatJSON:
-		items := make([]durationMissingJSONItem, 0, len(tracks))
-		for i, t := range tracks {
+		items := make([]durationMissingJSONItem, 0, len(paged))
+		for i, t := range paged {
 			items = append(items, durationMissingJSONItem{
-				Rank:   i + 1,
+				Rank:   startIdx + i + 1,
 				ID:     t.ID,
 				Artist: t.ArtistName,
 				Title:  t.Title,
@@ -99,10 +120,10 @@ func runDurationList(cmd *cobra.Command, args []string) error {
 
 	case output.FormatCSV:
 		headers := []string{"rank", "id", "artist", "title", "album"}
-		rows := make([][]string, 0, len(tracks))
-		for i, t := range tracks {
+		rows := make([][]string, 0, len(paged))
+		for i, t := range paged {
 			rows = append(rows, []string{
-				strconv.Itoa(i + 1),
+				strconv.Itoa(startIdx + i + 1),
 				t.ID,
 				t.ArtistName,
 				t.Title,
@@ -113,8 +134,12 @@ func runDurationList(cmd *cobra.Command, args []string) error {
 	}
 
 	fmt.Println(ui.Header("Tracks Missing Duration"))
-	if len(tracks) == 0 {
+	if totalItems == 0 {
 		fmt.Println(ui.Empty("All active tracks have duration metadata."))
+		return nil
+	}
+	if len(paged) == 0 {
+		fmt.Println(ui.Empty(fmt.Sprintf("Page %d is empty. Total pages available: %d.", page, totalPages)))
 		return nil
 	}
 
@@ -125,16 +150,22 @@ func runDurationList(cmd *cobra.Command, args []string) error {
 		ui.Column{Header: "Title", Align: ui.AlignLeft},
 		ui.Column{Header: "Album", Align: ui.AlignLeft},
 	)
-	for i, t := range tracks {
+	for i, t := range paged {
 		album := t.AlbumName
 		if album == "" {
 			album = "-"
 		}
-		tbl.AddRow(strconv.Itoa(i+1), t.ID, t.ArtistName, t.Title, album)
+		tbl.AddRow(strconv.Itoa(startIdx+i+1), t.ID, t.ArtistName, t.Title, album)
 	}
 	fmt.Println(tbl.String())
 	fmt.Println()
-	fmt.Println(ui.Tip("Use: scrobbles duration set \"<title>\" <mm:ss|h:mm:ss|Ns|Nms>"))
+	fmt.Println(ui.Muted.Render(fmt.Sprintf("Showing %d-%d of %s tracks (Page %d/%d)",
+		startIdx+1, startIdx+len(paged), formatNumber(totalItems), page, totalPages)))
+	if page < totalPages {
+		fmt.Println(ui.Tip(fmt.Sprintf("Use '-p %d' to view the next page.", page+1)))
+	} else {
+		fmt.Println(ui.Tip("Use: scrobbles duration set \"<title>\" <mm:ss|h:mm:ss|Ns|Nms>"))
+	}
 	return nil
 }
 

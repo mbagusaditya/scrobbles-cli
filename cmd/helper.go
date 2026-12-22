@@ -4,8 +4,28 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
+
+	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
 )
+
+var ansiEscapeRe = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
+
+func stripANSI(s string) string {
+	return ansiEscapeRe.ReplaceAllString(s, "")
+}
+
+func copyOutput(text, label string, strip bool) error {
+	if strip {
+		text = stripANSI(text)
+	}
+	if err := copyToClipboard(text); err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stderr, ui.Success.Render(fmt.Sprintf("✓ Copied %s to clipboard.", label)))
+	return nil
+}
 
 // normalizeLimit clamps limit within [1, maxLimit], falling back to defaultLimit if <= 0.
 func normalizeLimit(limit, defaultLimit, maxLimit int) int {

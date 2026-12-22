@@ -15,9 +15,18 @@ import (
 )
 
 var (
-	infoArtist string
-	infoFrom   string
-	infoTo     string
+	infoArtist    string
+	infoDate      string
+	infoFrom      string
+	infoTo        string
+	infoDay       bool
+	infoWeek      bool
+	infoMonth     bool
+	infoYear      bool
+	infoYesterday bool
+	infoLastWeek  bool
+	infoLastMonth bool
+	infoLastYear  bool
 )
 
 var infoCmd = &cobra.Command{
@@ -61,8 +70,17 @@ func init() {
 	infoCmd.AddCommand(infoTrackCmd)
 
 	infoCmd.PersistentFlags().StringVarP(&infoArtist, "artist", "a", "", "Artist name (optional for track/album)")
+	infoCmd.PersistentFlags().StringVar(&infoDate, "date", "", "Date range builder (e.g., \"2026-05\", \"2026-05-01 +5d\", \"yesterday\")")
 	infoCmd.PersistentFlags().StringVar(&infoFrom, "from", "", "Start date boundary for statistics (format: YYYY-MM-DD)")
 	infoCmd.PersistentFlags().StringVar(&infoTo, "to", "", "End date boundary for statistics (format: YYYY-MM-DD)")
+	infoCmd.PersistentFlags().BoolVar(&infoDay, "day", false, "Today's statistics")
+	infoCmd.PersistentFlags().BoolVar(&infoWeek, "week", false, "Last 7 days statistics")
+	infoCmd.PersistentFlags().BoolVar(&infoMonth, "month", false, "Current month statistics")
+	infoCmd.PersistentFlags().BoolVar(&infoYear, "year", false, "Current year statistics")
+	infoCmd.PersistentFlags().BoolVar(&infoYesterday, "yesterday", false, "Yesterday's statistics")
+	infoCmd.PersistentFlags().BoolVar(&infoLastWeek, "last-week", false, "Previous 7-day period statistics")
+	infoCmd.PersistentFlags().BoolVar(&infoLastMonth, "last-month", false, "Previous calendar month statistics")
+	infoCmd.PersistentFlags().BoolVar(&infoLastYear, "last-year", false, "Previous calendar year statistics")
 }
 
 func runInfo(cmd *cobra.Command, targetType, query string) error {
@@ -72,7 +90,19 @@ func runInfo(cmd *cobra.Command, targetType, query string) error {
 		return output.UnsupportedCSVError("info")
 	}
 
-	fromTime, toTime, periodLabel, err := period.ParseDateRange(infoFrom, infoTo)
+	fromTime, toTime, periodLabel, err := period.ParseRange(period.Options{
+		Date:      infoDate,
+		From:      infoFrom,
+		To:        infoTo,
+		Day:       infoDay,
+		Week:      infoWeek,
+		Month:     infoMonth,
+		Year:      infoYear,
+		Yesterday: infoYesterday,
+		LastWeek:  infoLastWeek,
+		LastMonth: infoLastMonth,
+		LastYear:  infoLastYear,
+	})
 	if err != nil {
 		return err
 	}

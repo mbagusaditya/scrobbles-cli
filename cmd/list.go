@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -16,6 +18,7 @@ import (
 var (
 	listLimit int
 	listPage  int
+	listCopy  bool
 )
 
 type libraryJSONItem struct {
@@ -34,8 +37,9 @@ type libraryJSONResponse struct {
 }
 
 var listCmd = &cobra.Command{
-	Use:   "list [track|artist|album]",
-	Short: "Display music library catalog (sorted A-Z)",
+	Use:     "library [track|artist|album]",
+	Aliases: []string{"list"},
+	Short:   "Display music library catalog (sorted A-Z)",
 	Long: `Display distinct tracks, artists, or albums stored in your local library.
 Sorted alphabetically (A-Z) by default with pagination support.
 Defaults to displaying the track catalog when invoked without a subcommand.`,
@@ -76,6 +80,7 @@ func init() {
 
 	listCmd.PersistentFlags().IntVarP(&listLimit, "limit", "n", 50, "Number of entries per page (default 50, max 200)")
 	listCmd.PersistentFlags().IntVarP(&listPage, "page", "p", 1, "Page number (default 1)")
+	listCmd.PersistentFlags().BoolVar(&listCopy, "copy", false, "Copy the generated library listing to clipboard")
 }
 
 func runLibraryList(cmd *cobra.Command, targetType string) error {
@@ -109,6 +114,12 @@ func runLibraryList(cmd *cobra.Command, targetType string) error {
 
 	startIndex := (page-1)*limit + 1
 
+	var outBuf bytes.Buffer
+	outWriter := io.Writer(os.Stdout)
+	if listCopy {
+		outWriter = io.MultiWriter(os.Stdout, &outBuf)
+	}
+
 	switch format {
 	case output.FormatJSON:
 		items := make([]libraryJSONItem, 0, len(result.Items))
@@ -127,7 +138,13 @@ func runLibraryList(cmd *cobra.Command, targetType string) error {
 			TotalPages: result.TotalPages,
 			Items:      items,
 		}
-		return output.WriteEnvelope(os.Stdout, fmt.Sprintf("list %s", strings.ToLower(targetType)), nil, resp)
+		if err := output.WriteEnvelope(outWriter, fmt.Sprintf("library %s", strings.ToLower(targetType)), nil, resp); err != nil {
+			return err
+		}
+		if listCopy {
+			return copyOutput(outBuf.String(), fmt.Sprintf("library %ss", strings.ToLower(targetType)), false)
+		}
+		return nil
 
 	case output.FormatCSV:
 		headers := []string{"rank", "name", "artist", "total_plays"}
@@ -140,20 +157,32 @@ func runLibraryList(cmd *cobra.Command, targetType string) error {
 				strconv.Itoa(item.TotalPlays),
 			})
 		}
-		return output.WriteCSV(os.Stdout, headers, rows)
+		if err := output.WriteCSV(outWriter, headers, rows); err != nil {
+			return err
+		}
+		if listCopy {
+			return copyOutput(outBuf.String(), fmt.Sprintf("library %ss", strings.ToLower(targetType)), false)
+		}
+		return nil
 	}
 
 	if result.TotalItems == 0 {
-		fmt.Println(ui.Empty(fmt.Sprintf("%s library is empty. No scrobbles have been recorded yet.", targetType)))
+		fmt.Fprintln(outWriter, ui.Empty(fmt.Sprintf("%s library is empty. No scrobbles have been recorded yet.", targetType)))
+		if listCopy {
+			return copyOutput(outBuf.String(), fmt.Sprintf("library %ss", strings.ToLower(targetType)), true)
+		}
 		return nil
 	}
 
 	if len(result.Items) == 0 {
-		fmt.Println(ui.Empty(fmt.Sprintf("Page %d is empty. Total pages available: %d.", page, result.TotalPages)))
+		fmt.Fprintln(outWriter, ui.Empty(fmt.Sprintf("Page %d is empty. Total pages available: %d.", page, result.TotalPages)))
+		if listCopy {
+			return copyOutput(outBuf.String(), fmt.Sprintf("library %ss", strings.ToLower(targetType)), true)
+		}
 		return nil
 	}
 
-	fmt.Println(ui.Header(fmt.Sprintf("Library %ss (A-Z)", targetType)))
+	fmt.Fprintln(outWriter, ui.Header(fmt.Sprintf("Library %ss (A-Z)", targetType)))
 
 	hasDetail := false
 	for _, item := range result.Items {
@@ -185,18 +214,21 @@ func runLibraryList(cmd *cobra.Command, targetType string) error {
 		}
 	}
 
-	fmt.Println(tbl.String())
+	fmt.Fprintln(outWriter, tbl.String())
 
 	startItem := startIndex
 	endItem := startIndex + len(result.Items) - 1
 
-	fmt.Println()
-	fmt.Println(ui.Muted.Render(fmt.Sprintf("Showing %d-%d of %s %ss (Page %d/%d)",
+	fmt.Fprintln(outWriter)
+	fmt.Fprintln(outWriter, ui.Muted.Render(fmt.Sprintf("Showing %d-%d of %s %ss (Page %d/%d)",
 		startItem, endItem, formatNumber(result.TotalItems), targetType, page, result.TotalPages)))
 
 	if page < result.TotalPages {
-		fmt.Println(ui.Tip(fmt.Sprintf("Use '-p %d' to view the next page.", page+1)))
+		fmt.Fprintln(outWriter, ui.Tip(fmt.Sprintf("Use '-p %d' to view the next page.", page+1)))
 	}
 
+	if listCopy {
+		return copyOutput(outBuf.String(), fmt.Sprintf("library %ss", strings.ToLower(targetType)), true)
+	}
 	return nil
 }

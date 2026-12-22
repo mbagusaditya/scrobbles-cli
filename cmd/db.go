@@ -53,9 +53,11 @@ func init() {
 	dbCmd.AddCommand(dbPullCmd)
 	dbCmd.AddCommand(dbStatusCmd)
 
-	dbCmd.PersistentFlags().BoolVar(&dbSyncFull, "full", false, "Sync full history without incremental watermark")
-	dbCmd.PersistentFlags().BoolVar(&dbSyncBackfill, "backfill", false, "Diff fingerprints across all dates and transfer only missing records")
-	dbCmd.PersistentFlags().IntVarP(&dbSyncBatchSize, "batch-size", "b", 500, "Rows per transaction batch (default 500, max 5000)")
+	for _, sub := range []*cobra.Command{dbPushCmd, dbPullCmd} {
+		sub.Flags().BoolVar(&dbSyncFull, "full", false, "Sync full history without incremental watermark")
+		sub.Flags().BoolVar(&dbSyncBackfill, "backfill", false, "Diff fingerprints across all dates and transfer only missing records")
+		sub.Flags().IntVarP(&dbSyncBatchSize, "batch-size", "b", 500, "Rows per transaction batch (default 500, max 5000)")
+	}
 	dbPushCmd.Flags().BoolVar(&dbPushWithoutDurations, "without-durations", false, "Do not overwrite duration_ms on Turso Cloud")
 	dbPullCmd.Flags().BoolVar(&dbPullWithDurations, "with-durations", false, "Overwrite local duration_ms from Turso Cloud")
 }

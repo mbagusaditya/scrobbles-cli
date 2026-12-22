@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"time"
 
@@ -30,6 +32,7 @@ var (
 	historyLimit     int
 	historyPage      int
 	historyReverse   bool
+	historyCopy      bool
 )
 
 type historyJSONItem struct {
@@ -71,6 +74,7 @@ func init() {
 	historyCmd.Flags().IntVarP(&historyLimit, "limit", "n", 50, "Number of entries per page (default 50, max 200)")
 	historyCmd.Flags().IntVarP(&historyPage, "page", "p", 1, "Pagination page number (default 1)")
 	historyCmd.Flags().BoolVarP(&historyReverse, "reverse", "r", false, "Display oldest playback logs first (ascending order)")
+	historyCmd.Flags().BoolVar(&historyCopy, "copy", false, "Copy the generated history output to clipboard")
 }
 
 func runHistory(cmd *cobra.Command, args []string) error {
@@ -114,6 +118,12 @@ func runHistory(cmd *cobra.Command, args []string) error {
 		return humanizeError(err)
 	}
 
+	var outBuf bytes.Buffer
+	outWriter := io.Writer(os.Stdout)
+	if historyCopy {
+		outWriter = io.MultiWriter(os.Stdout, &outBuf)
+	}
+
 	switch format {
 	case output.FormatJSON:
 		data := make([]historyJSONItem, 0, len(scrobbles))
@@ -140,7 +150,13 @@ func runHistory(cmd *cobra.Command, args []string) error {
 				p.To = toTime.Format(time.RFC3339)
 			}
 		}
-		return output.WriteEnvelope(os.Stdout, "history", p, data)
+		if err := output.WriteEnvelope(outWriter, "history", p, data); err != nil {
+			return err
+		}
+		if historyCopy {
+			return copyOutput(outBuf.String(), "scrobble history", false)
+		}
+		return nil
 
 	case output.FormatCSV:
 		headers := []string{"played_at", "artist", "track", "album"}
@@ -157,18 +173,27 @@ func runHistory(cmd *cobra.Command, args []string) error {
 				album,
 			})
 		}
-		return output.WriteCSV(os.Stdout, headers, rows)
+		if err := output.WriteCSV(outWriter, headers, rows); err != nil {
+			return err
+		}
+		if historyCopy {
+			return copyOutput(outBuf.String(), "scrobble history", false)
+		}
+		return nil
 	}
 
 	if len(scrobbles) == 0 {
-		fmt.Println(ui.Empty("No scrobble history found matching these criteria."))
+		fmt.Fprintln(outWriter, ui.Empty("No scrobble history found matching these criteria."))
+		if historyCopy {
+			return copyOutput(outBuf.String(), "scrobble history", true)
+		}
 		return nil
 	}
 
 	if historyReverse {
-		fmt.Println(ui.Header("Scrobble History (Oldest First)"))
+		fmt.Fprintln(outWriter, ui.Header("Scrobble History (Oldest First)"))
 	} else {
-		fmt.Println(ui.Header("Scrobble History"))
+		fmt.Fprintln(outWriter, ui.Header("Scrobble History"))
 	}
 
 	hasAlbum := false
@@ -205,8 +230,11 @@ func runHistory(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	fmt.Println(tbl.String())
-	fmt.Println()
-	fmt.Println(ui.Muted.Render(fmt.Sprintf("Showing %d results (Page %d)", len(scrobbles), page)))
+	fmt.Fprintln(outWriter, tbl.String())
+	fmt.Fprintln(outWriter)
+	fmt.Fprintln(outWriter, ui.Muted.Render(fmt.Sprintf("Showing %d results (Page %d)", len(scrobbles), page)))
+	if historyCopy {
+		return copyOutput(outBuf.String(), "scrobble history", true)
+	}
 	return nil
 }
