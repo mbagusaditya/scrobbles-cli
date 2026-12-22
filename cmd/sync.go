@@ -31,7 +31,7 @@ var syncCmd = &cobra.Command{
 and store them in the local SQLite database.
 Supports --date builder (e.g., --date 2026-05, --date "2026-05-01 +5d", or --date 2026-05-01+5d),
 --from/--to ranges, and relative presets (--day, --week, --month, --yesterday, --last-week, --last-month).
-Without flags, it syncs the full current day by default.`,
+Without flags, it syncs from your last recorded scrobble through the end of today (falling back to today if the DB is empty).`,
 	Args: cobra.NoArgs,
 	RunE: runSync,
 }
@@ -113,30 +113,41 @@ func runSync(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	now := time.Now()
-	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
-	todayEnd := time.Date(now.Year(), now.Month(), now.Day(), 23, 59, 59, 0, time.Local)
-
-	if fromTime.IsZero() && toTime.IsZero() {
-		fromTime = todayStart
-		toTime = todayEnd
-	} else if !fromTime.IsZero() && toTime.IsZero() {
-		toTime = todayEnd
-	}
-
 	scrobbleSvc, err := app.ScrobbleService()
 	if err != nil {
 		return humanizeError(err)
 	}
 
+	now := time.Now()
+	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	todayEnd := time.Date(now.Year(), now.Month(), now.Day(), 23, 59, 59, 0, time.Local)
+
+	rangeNote := ""
+	if fromTime.IsZero() && toTime.IsZero() {
+		lastPlayed, err := scrobbleSvc.LastPlayedAt(ctx)
+		if err != nil {
+			return humanizeError(err)
+		}
+		if !lastPlayed.IsZero() {
+			fromTime = lastPlayed.In(time.Local)
+			rangeNote = " (since last played)"
+		} else {
+			fromTime = todayStart
+			rangeNote = " (today; DB empty)"
+		}
+		toTime = todayEnd
+	} else if !fromTime.IsZero() && toTime.IsZero() {
+		toTime = todayEnd
+	}
+
 	sourceName := scrobbleSvc.ProviderName()
 	fmt.Println(ui.Header("Scrobble Sync"))
 	fmt.Println(ui.StatusLine("Source", sourceName, ui.StatusNeutral))
-	if fromTime.IsZero() {
-		fmt.Println(ui.StatusLine("Range", fmt.Sprintf("[Last scrobble in DB] to %s", toTime.Format("2006-01-02 15:04:05")), ui.StatusNeutral))
-	} else {
-		fmt.Println(ui.StatusLine("Range", fmt.Sprintf("%s to %s", fromTime.Format("2006-01-02 15:04:05"), toTime.Format("2006-01-02 15:04:05")), ui.StatusNeutral))
-	}
+	fmt.Println(ui.StatusLine("Range", fmt.Sprintf("%s to %s%s",
+		fromTime.Format("2006-01-02 15:04:05"),
+		toTime.Format("2006-01-02 15:04:05"),
+		rangeNote,
+	), ui.StatusNeutral))
 	fmt.Println()
 
 	sp := startSpinner(fmt.Sprintf("Contacting %s API...", sourceName))

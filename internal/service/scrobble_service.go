@@ -60,6 +60,12 @@ func (s *ScrobbleService) ProviderName() string {
 	return s.provider.Name()
 }
 
+// LastPlayedAt returns the timestamp of the most recent scrobble stored locally.
+// Returns the zero time if the database is empty.
+func (s *ScrobbleService) LastPlayedAt(ctx context.Context) (time.Time, error) {
+	return s.repo.GetLastPlayedAt(ctx)
+}
+
 func (s *ScrobbleService) SyncLatest(ctx context.Context, onProgress ProgressFunc) (*model.SyncResult, error) {
 	lastPlayedAt, err := s.repo.GetLastPlayedAt(ctx)
 	if err != nil {
