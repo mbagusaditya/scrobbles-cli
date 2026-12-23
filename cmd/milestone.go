@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -23,12 +25,14 @@ var (
 	milestoneLimit   int
 	milestoneReverse bool
 	milestoneNoPager bool
+	milestoneCopy    bool
 
 	milestoneTopStep    int64
 	milestoneTopMin     int64
 	milestoneTopMax     int64
 	milestoneTopLimit   int
 	milestoneTopReverse bool
+	milestoneTopCopy    bool
 )
 
 type milestoneJSONEntry struct {
@@ -105,6 +109,11 @@ or ranks frequent milestone tracks/artists via 'milestone top'.`,
 		}
 
 		ctx := cmd.Context()
+		var copyBuf bytes.Buffer
+		outWriter := io.Writer(os.Stdout)
+		if milestoneCopy {
+			outWriter = io.MultiWriter(os.Stdout, &copyBuf)
+		}
 
 		if milestoneAt > 0 {
 			entry, total, err := svc.GetMilestoneAt(ctx, milestoneAt)
@@ -124,10 +133,17 @@ or ranks frequent milestone tracks/artists via 'milestone top'.`,
 						Album:    entry.Album,
 					}
 				}
-				return output.WriteEnvelope(os.Stdout, "milestone", nil, map[string]any{
+				if err := output.WriteEnvelope(outWriter, "milestone", nil, map[string]any{
 					"total_scrobbles": total,
 					"entry":           data,
-				})
+				}); err != nil {
+					return err
+				}
+				if milestoneCopy {
+					return copyOutput(copyBuf.String(), "milestone report", false)
+				}
+				return nil
+
 			case output.FormatCSV:
 				headers := []string{"number", "played_at", "title", "artist", "album"}
 				var rows [][]string
@@ -140,7 +156,13 @@ or ranks frequent milestone tracks/artists via 'milestone top'.`,
 						entry.Album,
 					})
 				}
-				return output.WriteCSV(os.Stdout, headers, rows)
+				if err := output.WriteCSV(outWriter, headers, rows); err != nil {
+					return err
+				}
+				if milestoneCopy {
+					return copyOutput(copyBuf.String(), "milestone report", false)
+				}
+				return nil
 			}
 
 			if entry == nil {
@@ -149,7 +171,7 @@ or ranks frequent milestone tracks/artists via 'milestone top'.`,
 				return nil
 			}
 
-			fmt.Println(ui.Header(fmt.Sprintf("Scrobble Milestone #%s", formatNumber(int(entry.Number)))))
+			fmt.Fprintln(outWriter, ui.Header(fmt.Sprintf("Scrobble Milestone #%s", formatNumber(int(entry.Number)))))
 			rows := []ui.KV{
 				{Label: "Track", Value: entry.Title, Highlight: true},
 				{Label: "Artist", Value: entry.Artist},
@@ -161,7 +183,10 @@ or ranks frequent milestone tracks/artists via 'milestone top'.`,
 				ui.KV{Label: "Played At", Value: entry.PlayedAt.Format("2006-01-02 15:04:05")},
 				ui.KV{Label: "Total Library", Value: fmt.Sprintf("%s scrobbles", formatNumber(int(total)))},
 			)
-			fmt.Println(ui.KeyValues(rows))
+			fmt.Fprintln(outWriter, ui.KeyValues(rows))
+			if milestoneCopy {
+				return copyOutput(copyBuf.String(), fmt.Sprintf("milestone #%s", formatNumber(int(entry.Number))), true)
+			}
 			return nil
 		}
 
@@ -188,12 +213,18 @@ or ranks frequent milestone tracks/artists via 'milestone top'.`,
 					Album:    e.Album,
 				})
 			}
-			return output.WriteEnvelope(os.Stdout, "milestone", nil, milestoneJSONReport{
+			if err := output.WriteEnvelope(outWriter, "milestone", nil, milestoneJSONReport{
 				Step:           report.Step,
 				TotalScrobbles: report.TotalScrobbles,
 				TotalMatched:   report.TotalMatched,
 				Entries:        entries,
-			})
+			}); err != nil {
+				return err
+			}
+			if milestoneCopy {
+				return copyOutput(copyBuf.String(), "milestones report", false)
+			}
+			return nil
 
 		case output.FormatCSV:
 			headers := []string{"number", "played_at", "title", "artist"}
@@ -206,7 +237,13 @@ or ranks frequent milestone tracks/artists via 'milestone top'.`,
 					e.Artist,
 				})
 			}
-			return output.WriteCSV(os.Stdout, headers, rows)
+			if err := output.WriteCSV(outWriter, headers, rows); err != nil {
+				return err
+			}
+			if milestoneCopy {
+				return copyOutput(copyBuf.String(), "milestones report", false)
+			}
+			return nil
 		}
 
 		headerMeta := fmt.Sprintf("Step: %s | Total: %s",
@@ -257,6 +294,13 @@ or ranks frequent milestone tracks/artists via 'milestone top'.`,
 		remaining := nextMilestone - report.TotalScrobbles
 		footerHint := ui.Tip(fmt.Sprintf("Next milestone: #%s (%s scrobbles remaining)",
 			formatNumber(int(nextMilestone)), formatNumber(int(remaining))))
+
+		if milestoneCopy {
+			fullText := stickyHeader + "\n" + tblBody + "\n\n" + footerHint
+			if err := copyOutput(fullText, "milestones report", true); err != nil {
+				return err
+			}
+		}
 
 		const pagerThreshold = 20
 		if len(report.Entries) <= pagerThreshold || milestoneNoPager || format != output.FormatTable {
@@ -344,6 +388,12 @@ func runMilestoneTop(cmd *cobra.Command, targetType string) error {
 		return err
 	}
 
+	var copyBuf bytes.Buffer
+	outWriter := io.Writer(os.Stdout)
+	if milestoneTopCopy {
+		outWriter = io.MultiWriter(os.Stdout, &copyBuf)
+	}
+
 	switch format {
 	case output.FormatJSON:
 		entries := make([]milestoneTopJSONEntry, 0, len(report.Entries))
@@ -361,12 +411,18 @@ func runMilestoneTop(cmd *cobra.Command, targetType string) error {
 				Milestones: item.Milestones,
 			})
 		}
-		return output.WriteEnvelope(os.Stdout, fmt.Sprintf("milestone top %s", strings.ToLower(targetType)), nil, milestoneTopJSONReport{
+		if err := output.WriteEnvelope(outWriter, fmt.Sprintf("milestone top %s", strings.ToLower(targetType)), nil, milestoneTopJSONReport{
 			Step:            report.Step,
 			TotalMilestones: report.TotalMilestones,
 			TotalScrobbles:  report.TotalScrobbles,
 			Entries:         entries,
-		})
+		}); err != nil {
+			return err
+		}
+		if milestoneTopCopy {
+			return copyOutput(copyBuf.String(), fmt.Sprintf("top milestone %ss", strings.ToLower(targetType)), false)
+		}
+		return nil
 
 	case output.FormatCSV:
 		headers := []string{"rank", "name", "artist", "hits", "share_pct", "milestones"}
@@ -389,7 +445,13 @@ func runMilestoneTop(cmd *cobra.Command, targetType string) error {
 				strings.Join(nums, ";"),
 			})
 		}
-		return output.WriteCSV(os.Stdout, headers, rows)
+		if err := output.WriteCSV(outWriter, headers, rows); err != nil {
+			return err
+		}
+		if milestoneTopCopy {
+			return copyOutput(copyBuf.String(), fmt.Sprintf("top milestone %ss", strings.ToLower(targetType)), false)
+		}
+		return nil
 	}
 
 	prefix := "Top"
@@ -403,7 +465,7 @@ func runMilestoneTop(cmd *cobra.Command, targetType string) error {
 	}
 	headerMeta += fmt.Sprintf(" | Milestones Evaluated: %s", formatNumber(report.TotalMilestones))
 
-	fmt.Println(ui.Header(fmt.Sprintf("%s Milestone %ss (%s)", prefix, targetType, headerMeta)))
+	fmt.Fprintln(outWriter, ui.Header(fmt.Sprintf("%s Milestone %ss (%s)", prefix, targetType, headerMeta)))
 
 	if len(report.Entries) == 0 {
 		if milestoneTopMin > 0 || milestoneTopMax > 0 {
@@ -468,7 +530,10 @@ func runMilestoneTop(cmd *cobra.Command, targetType string) error {
 		}
 	}
 
-	fmt.Println(tbl.String())
+	fmt.Fprintln(outWriter, tbl.String())
+	if milestoneTopCopy {
+		return copyOutput(copyBuf.String(), fmt.Sprintf("top milestone %ss", strings.ToLower(targetType)), true)
+	}
 	return nil
 }
 
@@ -516,12 +581,14 @@ func init() {
 	milestoneCmd.Flags().IntVarP(&milestoneLimit, "limit", "n", 0, "Maximum number of milestones to display (0 = all)")
 	milestoneCmd.Flags().BoolVarP(&milestoneReverse, "reverse", "r", false, "Display milestones in descending order (latest first)")
 	milestoneCmd.Flags().BoolVar(&milestoneNoPager, "no-pager", false, "Print all milestones directly without interactive scrolling")
+	milestoneCmd.Flags().BoolVar(&milestoneCopy, "copy", false, "Copy the generated milestones report to clipboard")
 
 	milestoneTopCmd.PersistentFlags().Int64Var(&milestoneTopStep, "step", service.DefaultMilestoneStep, "Milestone interval to evaluate (must be a positive multiple of 100)")
 	milestoneTopCmd.PersistentFlags().Int64Var(&milestoneTopMin, "min", 0, "Minimum scrobble position to include (inclusive, 0 = none)")
 	milestoneTopCmd.PersistentFlags().Int64Var(&milestoneTopMax, "max", 0, "Maximum scrobble position to include (inclusive, 0 = none)")
 	milestoneTopCmd.PersistentFlags().IntVarP(&milestoneTopLimit, "limit", "n", 10, "Number of ranked rows to display (0 = all)")
 	milestoneTopCmd.PersistentFlags().BoolVarP(&milestoneTopReverse, "reverse", "r", false, "Sort in ascending order (fewest milestone appearances first)")
+	milestoneTopCmd.PersistentFlags().BoolVar(&milestoneTopCopy, "copy", false, "Copy the generated milestone leaderboard to clipboard")
 
 	milestoneCmd.AddCommand(milestoneTopCmd)
 	milestoneTopCmd.AddCommand(milestoneTopTrackCmd)
