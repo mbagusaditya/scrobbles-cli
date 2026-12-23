@@ -103,21 +103,21 @@ scrobbles config source=ROCKSKY rocksky.identifier=yourname.bsky.social
 scrobbles config lastfm.api_key=your_lastfm_api_key lastfm.username=your_lastfm_username
 ```
 
-| JSON Key (`config.json`) | Environment Variable    | Description                                                                  |
-| ------------------------ | ----------------------- | ---------------------------------------------------------------------------- |
-| `source`                 | `SCROBBLE_SOURCE`       | Active provider: `LISTENBRAINZ` (default), `TEALFM`, `ROCKSKY`, or `LASTFM`. |
-| `listenbrainz.username`  | `LISTENBRAINZ_USERNAME` | ListenBrainz username whose listens will be synchronized.                    |
-| `listenbrainz.token`     | `LISTENBRAINZ_TOKEN`    | Optional ListenBrainz user token for higher rate limits.                     |
-| `tealfm.identifier`      | `TEALFM_IDENTIFIER`     | AT Protocol handle or `did:plc:...` for teal.fm.                             |
-| `tealfm.pds_url`         | `TEALFM_PDS_URL`        | Optional custom PDS base URL (auto-discovered if omitted).                   |
-| `rocksky.identifier`     | `ROCKSKY_IDENTIFIER`    | AT Protocol handle or `did:plc:...` for Rocksky.                             |
-| `rocksky.pds_url`        | `ROCKSKY_PDS_URL`       | Optional custom PDS base URL (auto-discovered if omitted).                   |
-| `lastfm.api_key`         | `LASTFM_API_KEY`        | Last.fm API key (legacy sync and fallback metadata/duration enrichment).     |
-| `lastfm.username`        | `LASTFM_USERNAME`       | Last.fm username (required when `source=LASTFM`).                            |
-| `lastfm.shared_secret`   | `LASTFM_SHARED_SECRET`  | Optional Last.fm shared secret.                                              |
-| —                        | `LOCAL_DB_PATH`         | Custom SQLite path (default: `~/.local/share/scrobbles/scrobbles.db`).       |
-| —                        | `DATABASE_URL`          | Turso Cloud URL (`libsql://...`), used only by `scrobbles db`.               |
-| —                        | `DATABASE_AUTH_TOKEN`   | Turso auth token, used only by `scrobbles db`.                               |
+| JSON Key (`config.json`) | Environment Variable    | Description                                                                                                                          |
+| ------------------------ | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `source`                 | `SCROBBLE_SOURCE`       | Active provider: `LISTENBRAINZ` (default), `TEALFM`, `ROCKSKY`, or `LASTFM`.                                                         |
+| `listenbrainz.username`  | `LISTENBRAINZ_USERNAME` | ListenBrainz username whose listens will be synchronized.                                                                            |
+| `listenbrainz.token`     | `LISTENBRAINZ_TOKEN`    | Optional ListenBrainz user token for higher rate limits.                                                                             |
+| `tealfm.identifier`      | `TEALFM_IDENTIFIER`     | AT Protocol handle or `did:plc:...` for teal.fm.                                                                                     |
+| `tealfm.pds_url`         | `TEALFM_PDS_URL`        | Optional custom PDS base URL (auto-discovered if omitted).                                                                           |
+| `rocksky.identifier`     | `ROCKSKY_IDENTIFIER`    | AT Protocol handle or `did:plc:...` for Rocksky.                                                                                     |
+| `rocksky.pds_url`        | `ROCKSKY_PDS_URL`       | Optional custom PDS base URL (auto-discovered if omitted).                                                                           |
+| `lastfm.api_key`         | `LASTFM_API_KEY`        | Last.fm API key (legacy sync and fallback metadata/duration enrichment).                                                             |
+| `lastfm.username`        | `LASTFM_USERNAME`       | Last.fm username (required when `source=LASTFM`).                                                                                    |
+| `lastfm.shared_secret`   | `LASTFM_SHARED_SECRET`  | Optional Last.fm shared secret.                                                                                                      |
+| `db.path`                | `LOCAL_DB_PATH`         | Custom SQLite path (default: `~/.local/share/scrobbles/scrobbles.db` on Linux/macOS; `%APPDATA%\scrobbles\scrobbles.db` on Windows). |
+| —                        | `DATABASE_URL`          | Turso Cloud URL (`libsql://...`), used only by `scrobbles db`.                                                                       |
+| —                        | `DATABASE_AUTH_TOKEN`   | Turso auth token, used only by `scrobbles db`.                                                                                       |
 
 ## Quick Start
 
