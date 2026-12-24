@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/joho/godotenv"
@@ -62,7 +63,7 @@ type Config struct {
 	LastFM       LastFMConfig
 }
 
-// DefaultConfigPath returns ~/.config/scrobbles/config.json (respecting XDG_CONFIG_HOME).
+// DefaultConfigPath returns the OS-native config.json path (via os.UserConfigDir).
 func DefaultConfigPath() (string, error) {
 	configDir, err := os.UserConfigDir()
 	if err != nil {
@@ -71,8 +72,8 @@ func DefaultConfigPath() (string, error) {
 	return filepath.Join(configDir, "scrobbles", "config.json"), nil
 }
 
-// Load reads runtime configuration from ~/.config/scrobbles/config.json as the primary source,
-// falling back to environment variables (.env or ~/.config/scrobbles/config.env) for unset fields.
+// Load reads runtime configuration from config.json as the primary source,
+// falling back to environment variables (.env or config.env) for unset fields.
 func Load() (*Config, error) {
 	loadEnvironment()
 
@@ -143,7 +144,7 @@ func ReadFileConfig(path string) (FileConfig, error) {
 	return fc, nil
 }
 
-// Save writes the active provider configuration back to ~/.config/scrobbles/config.json.
+// Save writes the active provider configuration back to config.json.
 func (c *Config) Save() error {
 	path := c.ConfigFilePath
 	if path == "" {
@@ -284,7 +285,66 @@ func resolveLocalDBPath(fileDBPath string) (string, string) {
 	if p := strings.TrimSpace(os.Getenv("LOCAL_DB_PATH")); p != "" {
 		return expandHomePath(p), "LOCAL_DB_PATH env"
 	}
-	return defaultLocalDBPath(), "default"
+	return resolveDefaultLocalDBPath(runtime.GOOS, os.Getenv("XDG_DATA_HOME"), userConfigDirOrEmpty(), userHomeDirOrEmpty(), fileExists)
+}
+
+func resolveDefaultLocalDBPath(goos, xdgDataHome, configDir, homeDir string, exists func(string) bool) (string, string) {
+	legacyPath := legacyLocalDBPath(xdgDataHome, homeDir)
+
+	switch goos {
+	case "windows", "darwin":
+		if configDir != "" {
+			nativePath := filepath.Join(configDir, "scrobbles", "scrobbles.db")
+			if !exists(nativePath) && legacyPath != "" && exists(legacyPath) {
+				return legacyPath, "default, legacy"
+			}
+			return nativePath, "default"
+		}
+		if legacyPath != "" {
+			return legacyPath, "default"
+		}
+		return "scrobbles.db", "default"
+	default:
+		if legacyPath != "" {
+			return legacyPath, "default"
+		}
+		return "scrobbles.db", "default"
+	}
+}
+
+func legacyLocalDBPath(xdgDataHome, homeDir string) string {
+	dataHome := strings.TrimSpace(xdgDataHome)
+	if dataHome == "" && homeDir != "" {
+		dataHome = filepath.Join(homeDir, ".local", "share")
+	}
+	if dataHome != "" {
+		return filepath.Join(dataHome, "scrobbles", "scrobbles.db")
+	}
+	return ""
+}
+
+func userConfigDirOrEmpty() string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return dir
+}
+
+func userHomeDirOrEmpty() string {
+	dir, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return dir
+}
+
+func fileExists(path string) bool {
+	if path == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
 }
 
 func expandHomePath(p string) string {
@@ -300,19 +360,6 @@ func expandHomePath(p string) string {
 		}
 	}
 	return p
-}
-
-func defaultLocalDBPath() string {
-	dataHome := os.Getenv("XDG_DATA_HOME")
-	if dataHome == "" {
-		if home, err := os.UserHomeDir(); err == nil {
-			dataHome = filepath.Join(home, ".local", "share")
-		}
-	}
-	if dataHome != "" {
-		return filepath.Join(dataHome, "scrobbles", "scrobbles.db")
-	}
-	return "scrobbles.db"
 }
 
 func loadEnvironment() {
