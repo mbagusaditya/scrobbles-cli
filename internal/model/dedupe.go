@@ -26,6 +26,11 @@ type DedupeCluster struct {
 type DedupeOptions struct {
 	Window time.Duration
 	Apply  bool
+	Artist string
+	Title  string
+	From   *time.Time
+	To     *time.Time
+	IDs    []string // Direct target mode: match/delete any row by ID prefix regardless of KEEP/REMOVE
 }
 
 // DedupeResult summarizes scanned rows, matched duplicate clusters, and deleted records.
@@ -36,4 +41,5 @@ type DedupeResult struct {
 	Applied        bool
 	Window         time.Duration
 	Clusters       []DedupeCluster
+	MatchedRecords []DedupeRecord // Populated when DedupeOptions.IDs is used
 }

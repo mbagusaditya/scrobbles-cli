@@ -11,9 +11,10 @@ import (
 
 const dedupeDeleteChunkSize = 500 // Safely below SQLite's 999 bind-parameter limit
 
-// DedupeRepository provides ordered scrobble log reads and batched duplicate deletion.
+// DedupeRepository provides ordered scrobble log reads, ID-prefix lookups, and batched deletion.
 type DedupeRepository interface {
 	StreamOrderedScrobbles(ctx context.Context, fn func(rec model.DedupeRecord) error) error
+	FindByIDPrefixes(ctx context.Context, prefixes []string) ([]model.DedupeRecord, error)
 	DeleteByIDs(ctx context.Context, ids []string) (int, error)
 }
 
@@ -69,6 +70,80 @@ func (r *sqlDedupeRepository) StreamOrderedScrobbles(ctx context.Context, fn fun
 	}
 
 	return rows.Err()
+}
+
+// FindByIDPrefixes finds scrobble_logs rows whose ID matches any of the given exact IDs or prefixes.
+func (r *sqlDedupeRepository) FindByIDPrefixes(ctx context.Context, prefixes []string) ([]model.DedupeRecord, error) {
+	if len(prefixes) == 0 {
+		return nil, nil
+	}
+
+	seen := make(map[string]struct{})
+	var results []model.DedupeRecord
+
+	for start := 0; start < len(prefixes); start += dedupeDeleteChunkSize {
+		end := start + dedupeDeleteChunkSize
+		if end > len(prefixes) {
+			end = len(prefixes)
+		}
+		chunk := prefixes[start:end]
+
+		clauses := make([]string, len(chunk))
+		args := make([]any, len(chunk))
+		for i, p := range chunk {
+			clauses[i] = "sl.id LIKE ?"
+			args[i] = p + "%"
+		}
+
+		query := fmt.Sprintf(`
+			SELECT
+				sl.id,
+				COALESCE(sl.track_id, ''),
+				COALESCE(sl.raw_artist, a.name, ''),
+				COALESCE(sl.raw_title, t.title, ''),
+				COALESCE(sl.raw_album, ''),
+				sl.played_at,
+				sl.created_at
+			FROM scrobble_logs sl
+			LEFT JOIN tracks t ON t.id = sl.track_id
+			LEFT JOIN artists a ON a.id = t.artist_id
+			WHERE %s
+			ORDER BY sl.played_at ASC, sl.created_at ASC, sl.id ASC
+		`, strings.Join(clauses, " OR "))
+
+		rows, err := r.db.QueryContext(ctx, query, args...)
+		if err != nil {
+			return nil, fmt.Errorf("failed to look up scrobble logs by ID prefix: %w", err)
+		}
+
+		for rows.Next() {
+			var rec model.DedupeRecord
+			if err := rows.Scan(
+				&rec.ID,
+				&rec.TrackID,
+				&rec.RawArtist,
+				&rec.RawTitle,
+				&rec.RawAlbum,
+				&rec.PlayedAt,
+				&rec.CreatedAt,
+			); err != nil {
+				_ = rows.Close()
+				return nil, fmt.Errorf("failed to scan scrobble log row: %w", err)
+			}
+			if _, ok := seen[rec.ID]; ok {
+				continue
+			}
+			seen[rec.ID] = struct{}{}
+			results = append(results, rec)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		_ = rows.Close()
+	}
+
+	return results, nil
 }
 
 // DeleteByIDs removes duplicate scrobble_logs rows inside a single transaction using safe parameter chunks.
