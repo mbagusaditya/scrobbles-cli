@@ -147,6 +147,191 @@ func (s *AliasService) ExpandTrackTitles(artist, title string) (canonical string
 	return canonical, variants
 }
 
+// Audit runs read-only data integrity checks across linked scrobble_logs (non-NULL raw values),
+// master artists/tracks (Unicode/casing near-duplicates), and alias rules (orphan targets).
+func (s *AliasService) Audit(ctx context.Context, opts model.AliasAuditOptions) (*model.AliasAuditResult, error) {
+	artistFilter := strings.TrimSpace(opts.Artist)
+	canonicalFilter := ""
+	if artistFilter != "" {
+		canonicalFilter = s.ResolveArtistName(artistFilter)
+	}
+
+	linkedRows, err := s.repo.ListAuditLinkedRows(ctx, canonicalFilter)
+	if err != nil {
+		return nil, err
+	}
+	artists, err := s.repo.ListAuditArtists(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tracks, err := s.repo.ListAuditTracks(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	res := &model.AliasAuditResult{
+		ScannedRows: len(linkedRows),
+	}
+
+	// 1 & 2: Linked Mismatches & Alias Conflicts (only non-NULL raw columns under v4 schema)
+	for _, row := range linkedRows {
+		effectiveArtist := row.CanonicalArtist
+		if row.HasRawArtist {
+			effectiveArtist = row.RawArtist
+		}
+		effectiveTitle := row.CanonicalTitle
+		if row.HasRawTitle {
+			effectiveTitle = row.RawTitle
+		}
+
+		resolvedArtist := s.ResolveArtistName(effectiveArtist)
+		resolvedTitle := s.ResolveTrackTitle(resolvedArtist, effectiveTitle)
+
+		artistConflict := row.HasRawArtist && !strings.EqualFold(resolvedArtist, row.CanonicalArtist)
+		titleConflict := row.HasRawTitle && !strings.EqualFold(resolvedTitle, row.CanonicalTitle)
+
+		if artistConflict || titleConflict {
+			res.Conflicts = append(res.Conflicts, model.AliasAuditConflict{
+				ID:             row.ID,
+				RawArtist:      effectiveArtist,
+				RawTitle:       effectiveTitle,
+				LinkedArtist:   row.CanonicalArtist,
+				LinkedTitle:    row.CanonicalTitle,
+				ResolvedArtist: resolvedArtist,
+				ResolvedTitle:  resolvedTitle,
+				PlayedAt:       row.PlayedAt,
+			})
+			continue
+		}
+
+		redundantArtist := row.HasRawArtist && strings.TrimSpace(row.RawArtist) == strings.TrimSpace(row.CanonicalArtist)
+		redundantTitle := row.HasRawTitle && strings.TrimSpace(row.RawTitle) == strings.TrimSpace(row.CanonicalTitle)
+		if redundantArtist || redundantTitle {
+			field := "artist"
+			if redundantArtist && redundantTitle {
+				field = "both"
+			} else if redundantTitle {
+				field = "title"
+			}
+			res.Mismatches = append(res.Mismatches, model.AliasAuditMismatch{
+				ID:              row.ID,
+				Field:           field,
+				RawArtist:       effectiveArtist,
+				RawTitle:        effectiveTitle,
+				CanonicalArtist: row.CanonicalArtist,
+				CanonicalTitle:  row.CanonicalTitle,
+				PlayedAt:        row.PlayedAt,
+				Reason:          "redundant raw value (identical to canonical, expected NULL in v4 schema)",
+			})
+		}
+	}
+
+	// 3: Near-duplicates in master artists & tracks
+	artistBuckets := make(map[string][]string)
+	artistSet := make(map[string]struct{}, len(artists))
+	for _, a := range artists {
+		artistSet[strings.ToLower(strings.TrimSpace(a.Name))] = struct{}{}
+		if canonicalFilter != "" && !strings.EqualFold(a.Name, canonicalFilter) {
+			continue
+		}
+		key := normalizeAuditKey(a.Name)
+		if key != "" {
+			artistBuckets[key] = append(artistBuckets[key], a.Name)
+		}
+	}
+	for k, variants := range artistBuckets {
+		if len(variants) > 1 {
+			res.NearDuplicates = append(res.NearDuplicates, model.AliasAuditNearDuplicate{
+				Kind:     "artist",
+				NormKey:  k,
+				Variants: variants,
+			})
+		}
+	}
+
+	type trackBucketKey struct {
+		artist string
+		title  string
+	}
+	trackBuckets := make(map[trackBucketKey][]string)
+	trackSet := make(map[trackBucketKey]struct{}, len(tracks))
+	for _, t := range tracks {
+		ak := strings.ToLower(strings.TrimSpace(t.ArtistName))
+		tk := strings.ToLower(strings.TrimSpace(t.Title))
+		trackSet[trackBucketKey{artist: ak, title: tk}] = struct{}{}
+
+		if canonicalFilter != "" && !strings.EqualFold(t.ArtistName, canonicalFilter) {
+			continue
+		}
+		nk := trackBucketKey{artist: normalizeAuditKey(t.ArtistName), title: normalizeAuditKey(t.Title)}
+		if nk.title != "" {
+			trackBuckets[nk] = append(trackBuckets[nk], t.Title)
+		}
+	}
+	for k, variants := range trackBuckets {
+		if len(variants) > 1 {
+			res.NearDuplicates = append(res.NearDuplicates, model.AliasAuditNearDuplicate{
+				Kind:     "track",
+				Artist:   k.artist,
+				NormKey:  k.title,
+				Variants: variants,
+			})
+		}
+	}
+
+	// 4: Orphan / stale alias rules
+	if s.cfg != nil {
+		for _, rule := range s.cfg.Artists {
+			if canonicalFilter != "" && !strings.EqualFold(rule.To, canonicalFilter) && !strings.EqualFold(rule.From, canonicalFilter) {
+				continue
+			}
+			if _, ok := artistSet[strings.ToLower(strings.TrimSpace(rule.To))]; !ok {
+				res.Orphans = append(res.Orphans, model.AliasAuditOrphan{
+					Kind: "artist",
+					From: rule.From,
+					To:   rule.To,
+				})
+			}
+		}
+		for _, rule := range s.cfg.Tracks {
+			if canonicalFilter != "" && !strings.EqualFold(rule.Artist, canonicalFilter) {
+				continue
+			}
+			key := trackBucketKey{
+				artist: strings.ToLower(strings.TrimSpace(s.ResolveArtistName(rule.Artist))),
+				title:  strings.ToLower(strings.TrimSpace(rule.To)),
+			}
+			if _, ok := trackSet[key]; !ok {
+				res.Orphans = append(res.Orphans, model.AliasAuditOrphan{
+					Kind:   "track",
+					Artist: rule.Artist,
+					From:   rule.From,
+					To:     rule.To,
+				})
+			}
+		}
+	}
+
+	return res, nil
+}
+
+func normalizeAuditKey(s string) string {
+	s = strings.TrimSpace(strings.ToLower(s))
+	replacer := strings.NewReplacer(
+		"＊", "*",
+		" ", " ",
+		"！", "!",
+		"？", "?",
+		"（", "(",
+		"）", ")",
+		"：", ":",
+		"－", "-",
+		"ー", "-",
+	)
+	s = replacer.Replace(s)
+	return strings.Join(strings.Fields(s), " ")
+}
+
 // --- Import / Export ---
 
 // ImportFromJSON loads alias rules from jsonRepo, validates them against self-aliases

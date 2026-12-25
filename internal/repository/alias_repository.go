@@ -24,6 +24,9 @@ type AliasRepository interface {
 	UpsertTrackAlias(ctx context.Context, alias model.TrackAlias) error
 	DeleteTrackAlias(ctx context.Context, artist, from string) (bool, error)
 	ImportBatch(ctx context.Context, cfg *model.AliasConfig, source model.AliasSource) (model.AliasImportResult, error)
+	ListAuditLinkedRows(ctx context.Context, artistFilter string) ([]model.AliasAuditLinkedRow, error)
+	ListAuditArtists(ctx context.Context) ([]model.AliasAuditMasterArtist, error)
+	ListAuditTracks(ctx context.Context) ([]model.AliasAuditMasterTrack, error)
 }
 
 // JSONAliasRepository defines file-based persistence for aliases.json import/export.
@@ -379,6 +382,107 @@ func (r *sqliteAliasRepository) ImportBatch(
 	}
 
 	return stats, nil
+}
+
+// ListAuditLinkedRows retrieves only linked scrobble_logs rows where raw_artist or raw_title
+// is non-NULL (leveraging v4 NULL-when-identical storage to skip already-exact rows).
+func (r *sqliteAliasRepository) ListAuditLinkedRows(ctx context.Context, artistFilter string) ([]model.AliasAuditLinkedRow, error) {
+	query := `
+		SELECT
+			sl.id,
+			sl.track_id,
+			sl.raw_artist,
+			sl.raw_title,
+			a.name,
+			t.title,
+			sl.played_at
+		FROM scrobble_logs sl
+		JOIN tracks t ON t.id = sl.track_id
+		JOIN artists a ON a.id = t.artist_id
+		WHERE sl.track_id IS NOT NULL
+		  AND (sl.raw_artist IS NOT NULL OR sl.raw_title IS NOT NULL)
+	`
+	var args []any
+	if trimmed := strings.TrimSpace(artistFilter); trimmed != "" {
+		query += ` AND (a.name = ? COLLATE NOCASE OR sl.raw_artist = ? COLLATE NOCASE)`
+		args = append(args, trimmed, trimmed)
+	}
+	query += ` ORDER BY sl.played_at DESC`
+
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list audit linked rows: %w", err)
+	}
+	defer rows.Close()
+
+	var result []model.AliasAuditLinkedRow
+	for rows.Next() {
+		var item model.AliasAuditLinkedRow
+		var rawArtist, rawTitle sql.NullString
+		if err := rows.Scan(
+			&item.ID,
+			&item.TrackID,
+			&rawArtist,
+			&rawTitle,
+			&item.CanonicalArtist,
+			&item.CanonicalTitle,
+			&item.PlayedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan audit linked row: %w", err)
+		}
+		item.HasRawArtist = rawArtist.Valid
+		item.RawArtist = rawArtist.String
+		item.HasRawTitle = rawTitle.Valid
+		item.RawTitle = rawTitle.String
+		result = append(result, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate audit linked rows: %w", err)
+	}
+	return result, nil
+}
+
+func (r *sqliteAliasRepository) ListAuditArtists(ctx context.Context) ([]model.AliasAuditMasterArtist, error) {
+	const query = `SELECT id, name FROM artists ORDER BY name COLLATE NOCASE ASC;`
+	rows, err := r.db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("list audit artists: %w", err)
+	}
+	defer rows.Close()
+
+	var result []model.AliasAuditMasterArtist
+	for rows.Next() {
+		var item model.AliasAuditMasterArtist
+		if err := rows.Scan(&item.ID, &item.Name); err != nil {
+			return nil, fmt.Errorf("scan audit artist: %w", err)
+		}
+		result = append(result, item)
+	}
+	return result, rows.Err()
+}
+
+func (r *sqliteAliasRepository) ListAuditTracks(ctx context.Context) ([]model.AliasAuditMasterTrack, error) {
+	const query = `
+		SELECT t.id, a.name, t.title
+		FROM tracks t
+		JOIN artists a ON a.id = t.artist_id
+		ORDER BY a.name COLLATE NOCASE ASC, t.title COLLATE NOCASE ASC;
+	`
+	rows, err := r.db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("list audit tracks: %w", err)
+	}
+	defer rows.Close()
+
+	var result []model.AliasAuditMasterTrack
+	for rows.Next() {
+		var item model.AliasAuditMasterTrack
+		if err := rows.Scan(&item.ID, &item.ArtistName, &item.Title); err != nil {
+			return nil, fmt.Errorf("scan audit track: %w", err)
+		}
+		result = append(result, item)
+	}
+	return result, rows.Err()
 }
 
 type jsonAliasRepository struct {

@@ -3,6 +3,8 @@ package cmd
 import (
 	"fmt"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
 	"github.com/mbagusaditya/scrobbles-cli/internal/ui"
@@ -12,6 +14,7 @@ import (
 var (
 	aliasListLimit   int
 	aliasListReverse bool
+	aliasAuditArtist string
 )
 
 var aliasCmd = &cobra.Command{
@@ -21,7 +24,8 @@ var aliasCmd = &cobra.Command{
 to merge duplicate statistics (e.g., Kanji vs. Romaji variants) and replicate cleanly via Turso.
 
 Use 'alias import' to migrate rules from ~/.config/scrobbles/aliases.json, 'alias export' to back them up,
-and 'alias suggest' to detect candidate duplicate names from local listening history.`,
+'alias suggest' to detect candidate duplicate names from local listening history,
+and 'alias audit' to inspect wrong-mappings, conflicts, near-duplicates, and orphan alias rules.`,
 }
 
 var aliasListCmd = &cobra.Command{
@@ -53,6 +57,119 @@ var aliasListCmd = &cobra.Command{
 		if len(trackAliases) > 0 {
 			printTrackAliasSection(trackAliases, aliasListLimit, aliasListReverse)
 		}
+		return nil
+	},
+}
+
+var aliasAuditCmd = &cobra.Command{
+	Use:   "audit",
+	Short: "Audit alias rules and linked scrobbles for wrong-mappings and drift (read-only)",
+	Args:  cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		aliasSvc, err := app.AliasService()
+		if err != nil {
+			return humanizeError(err)
+		}
+
+		res, err := aliasSvc.Audit(cmd.Context(), model.AliasAuditOptions{
+			Artist: aliasAuditArtist,
+		})
+		if err != nil {
+			return humanizeError(err)
+		}
+
+		limit := aliasListLimit
+		if limit <= 0 {
+			limit = 25
+		}
+
+		fmt.Println(ui.Header("Alias & Mapping Audit (read-only)"))
+		rows := []ui.KV{
+			{Label: "Non-NULL Raw Rows", Value: formatNumber(res.ScannedRows)},
+			{Label: "Alias Conflicts", Value: formatNumber(len(res.Conflicts)), Highlight: len(res.Conflicts) > 0},
+			{Label: "Linked Mismatches", Value: formatNumber(len(res.Mismatches)), Highlight: len(res.Mismatches) > 0},
+			{Label: "Near-Duplicates", Value: formatNumber(len(res.NearDuplicates)), Highlight: len(res.NearDuplicates) > 0},
+			{Label: "Orphan Aliases", Value: formatNumber(len(res.Orphans)), Highlight: len(res.Orphans) > 0},
+		}
+		if strings.TrimSpace(aliasAuditArtist) != "" {
+			rows = append(rows, ui.KV{Label: "Artist Filter", Value: aliasAuditArtist})
+		}
+		fmt.Println(ui.KeyValues(rows))
+
+		if len(res.Conflicts) == 0 && len(res.Mismatches) == 0 && len(res.NearDuplicates) == 0 && len(res.Orphans) == 0 {
+			fmt.Println()
+			fmt.Println(ui.Empty("No alias conflicts, mismatches, near-duplicates, or orphan rules found."))
+			return nil
+		}
+
+		if len(res.Conflicts) > 0 {
+			show := min(len(res.Conflicts), limit)
+			fmt.Println()
+			fmt.Println(ui.SectionHeading(fmt.Sprintf("Alias Conflicts (showing %d of %d)", show, len(res.Conflicts))))
+			for i := range show {
+				c := res.Conflicts[i]
+				played := time.Unix(c.PlayedAt, 0).Local().Format("2006-01-02 15:04:05")
+				fmt.Printf("  %s %s %s linked=%q — %q %s resolved=%q — %q %s\n",
+					ui.Error.Render("CONFLICT:"),
+					ui.Value.Render(played),
+					ui.Muted.Render("|"),
+					c.LinkedArtist, c.LinkedTitle,
+					ui.Muted.Render("!="),
+					c.ResolvedArtist, c.ResolvedTitle,
+					ui.Muted.Render(fmt.Sprintf("(id: %s)", shortID(c.ID))),
+				)
+			}
+		}
+
+		if len(res.Mismatches) > 0 {
+			show := min(len(res.Mismatches), limit)
+			fmt.Println()
+			fmt.Println(ui.SectionHeading(fmt.Sprintf("Linked Mismatches / Redundant Raw (showing %d of %d)", show, len(res.Mismatches))))
+			for i := range show {
+				m := res.Mismatches[i]
+				played := time.Unix(m.PlayedAt, 0).Local().Format("2006-01-02 15:04:05")
+				fmt.Printf("  %s %s %s [%s] %q — %q %s\n",
+					ui.Warning.Render("MISMATCH:"),
+					ui.Value.Render(played),
+					ui.Muted.Render("|"),
+					m.Field, m.RawArtist, m.RawTitle,
+					ui.Muted.Render(fmt.Sprintf("(%s | id: %s)", m.Reason, shortID(m.ID))),
+				)
+			}
+		}
+
+		if len(res.NearDuplicates) > 0 {
+			show := min(len(res.NearDuplicates), limit)
+			fmt.Println()
+			fmt.Println(ui.SectionHeading(fmt.Sprintf("Unicode / Casing Near-Duplicates (showing %d of %d)", show, len(res.NearDuplicates))))
+			for i := range show {
+				nd := res.NearDuplicates[i]
+				label := nd.Kind
+				if nd.Artist != "" {
+					label = fmt.Sprintf("track [%s]", nd.Artist)
+				}
+				fmt.Printf("  %s [%s] %s\n",
+					ui.Warning.Render("DUP     :"),
+					ui.Label.Render(label),
+					strings.Join(nd.Variants, "  |  "),
+				)
+			}
+		}
+
+		if len(res.Orphans) > 0 {
+			show := min(len(res.Orphans), limit)
+			fmt.Println()
+			fmt.Println(ui.SectionHeading(fmt.Sprintf("Orphan / Stale Alias Rules (showing %d of %d)", show, len(res.Orphans))))
+			for i := range show {
+				o := res.Orphans[i]
+				if o.Kind == "artist" {
+					fmt.Printf("  %s [artist] %q -> %q\n", ui.Muted.Render("ORPHAN  :"), o.From, o.To)
+				} else {
+					fmt.Printf("  %s [track %s] %q -> %q\n", ui.Muted.Render("ORPHAN  :"), o.Artist, o.From, o.To)
+				}
+			}
+		}
+
 		return nil
 	},
 }
@@ -144,7 +261,9 @@ func init() {
 	aliasCmd.PersistentFlags().IntVarP(&aliasListLimit, "limit", "n", 0, "Maximum number of rules to display (0 = all)")
 	aliasCmd.PersistentFlags().BoolVarP(&aliasListReverse, "reverse", "r", false, "Display rules in reverse order (newest first)")
 
-	aliasCmd.AddCommand(aliasListCmd, aliasSuggestCmd, aliasImportCmd, aliasExportCmd)
+	aliasCmd.AddCommand(aliasListCmd, aliasAuditCmd, aliasSuggestCmd, aliasImportCmd, aliasExportCmd)
+	aliasAuditCmd.Flags().StringVarP(&aliasAuditArtist, "artist", "a", "", "Filter audit to a specific artist")
+
 	aliasImportCmd.Flags().StringVarP(&aliasImportFile, "file", "f", "", "Source JSON file path (default: ~/.config/scrobbles/aliases.json)")
 	aliasExportCmd.Flags().StringVarP(&aliasExportFile, "file", "f", "", "Destination JSON file path (default: ~/.config/scrobbles/aliases.json)")
 
