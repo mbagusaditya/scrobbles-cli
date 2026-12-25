@@ -12,25 +12,28 @@
 
 ## Development Timeline
 
-| Version | Milestone                                                     | Status    |
-| ------- | ------------------------------------------------------------- | --------- |
-| v1.0.0  | Initial Release                                               | Completed |
-| v1.1.0  | XDG Base Directory Support                                    | Completed |
-| v1.2.0  | Artist, Album, and Latest Scrobbles                           | Completed |
-| v1.3.0  | Track Statistics and Command Improvements                     | Completed |
-| v1.4.0  | Listening Statistics and Background Sync                      | Completed |
-| v1.5.0  | Library Browser and Information                               | Completed |
-| v1.6.0  | Data Accuracy and Architecture Improvements                   | Completed |
-| v1.7.0  | Local-First Architecture                                      | Completed |
-| v1.8.0  | Retrospective Music Wrapped                                   | Completed |
-| v2.0.0  | Multi-Provider Migration, CLI Config, Backfill & English UI   | Completed |
-| v2.1.0  | Date Range Builder, Relative Presets & Rocksky Provider       | Completed |
-| v2.2.0  | Duplicate Scrobble Cleanup, Milestones & Artist Alias Support | Completed |
-| v2.3.0  | Milestone Top Leaderboards, Symmetric Alias CLI & Flag Parity | Completed |
-| v2.4.0  | Time-Series Stats Breakdown, Single-Pass Milestone & Range UX | Completed |
-| v3.0.0  | Foundation, Storage (Schema v4) & Styled CLI                  | Completed |
-| v3.1.0  | Extended Analytics, Manual Durations & Safe Maintenance       | Completed |
-| v3.2.0  | Machine-Readable Global Output                                | Planned   |
+| Version | Milestone                                                        | Status    |
+| ------- | ---------------------------------------------------------------- | --------- |
+| v1.0.0  | Initial Release                                                  | Completed |
+| v1.1.0  | XDG Base Directory Support                                       | Completed |
+| v1.2.0  | Artist, Album, and Latest Scrobbles                              | Completed |
+| v1.3.0  | Track Statistics and Command Improvements                        | Completed |
+| v1.4.0  | Listening Statistics and Background Sync                         | Completed |
+| v1.5.0  | Library Browser and Information                                  | Completed |
+| v1.6.0  | Data Accuracy and Architecture Improvements                      | Completed |
+| v1.7.0  | Local-First Architecture                                         | Completed |
+| v1.8.0  | Retrospective Music Wrapped                                      | Completed |
+| v2.0.0  | Multi-Provider Migration, CLI Config, Backfill & English UI      | Completed |
+| v2.1.0  | Date Range Builder, Relative Presets & Rocksky Provider          | Completed |
+| v2.2.0  | Duplicate Scrobble Cleanup, Milestones & Artist Alias Support    | Completed |
+| v2.3.0  | Milestone Top Leaderboards, Symmetric Alias CLI & Flag Parity    | Completed |
+| v2.4.0  | Time-Series Stats Breakdown, Single-Pass Milestone & Range UX    | Completed |
+| v3.0.0  | Foundation, Storage (Schema v4) & Styled CLI                     | Completed |
+| v3.1.0  | Extended Analytics, Manual Durations & Safe Maintenance          | Completed |
+| v3.2.0  | Machine-Readable Global Output                                   | Completed |
+| v3.3.0  | Config, Flag Polish, ATProto Cursor & Platform DB Defaults       | Completed |
+| v3.4.0  | Analytics Maturity, Diversity, Alias Audit & Query Optimizations | Completed |
+| v3.5.0  | Listening Narrative (`scrobbles story`)                          | Planned   |
 
 ## Release History
 
@@ -135,6 +138,27 @@
 - **Listening Eras (`scrobbles eras`):** Added chronological era segmentation using top-5 track Jaccard similarity, styled card layout, signature tracks, and `--copy` clipboard export.
 - **Sync, Replica & CLI Hardening (v3.1.1–v3.1.3):** Added Turso batch push retry with backoff, fixed `scrobbles update` tag matching, resolved the `sync` ↔ `dedupe` alias loop in `InsertBatch`, added Rocksky to root help, and added `-a`/`-n` flag shorthands.
 
+### v3.2.0 — Machine-Readable Global Output
+
+- Added global `--format table|json|csv` (with `--json` shorthand) across query commands.
+- Automatically disabled interactive pagers (`milestone`) when output format is `json` or `csv`.
+- Standardized JSON and CSV schemas for external scripts and integrations.
+
+### v3.3.0 — Config, Flag Polish, ATProto Cursor & Platform DB Defaults
+
+- **Local DB Path Configuration:** Added `db.path` / `local_db_path` support in `scrobbles config` (v3.3.0) and standardized platform-native default paths on Windows and macOS with legacy fallback (v3.3.3).
+- **CLI Flag Polish & Parity:** Added `-a`/`--artist` on `top track`, scoped `db` flags to `push`/`pull`, added `--date` & presets parity to `info`, pagination to `duration list`, renamed `list` to `library` (keeping `list` alias), and expanded `--copy` across query commands including `milestone` (v3.3.2).
+- **ATProto & Incremental Sync:** Added synthetic TID cursor jumping for `O(1)` date jumps in `tealfm`/`rocksky` (v3.3.0) and changed default `scrobbles sync` to resume from `MAX(played_at)` (v3.3.1).
+- **Install Scripts & Testing:** Added cross-platform `install.sh` / `install.ps1` with SHA-256 verification and expanded core unit tests (v3.3.2).
+
+### v3.4.0 — Analytics Maturity, Diversity, Alias Audit & Query Optimizations
+
+- **`scrobbles diversity`:** Added variance (unique-to-total ratios), top-1 artist concentration, and first-ever discovery rate metrics with `--compare`, `--copy`, `--format table|json`, and constant-memory streaming (`StreamAllPlaysForDiversity`).
+- **Normalized Overdue & Info Metrics:** Added `0.00`–`1.00` normalized overdue scoring (`1 - 1/ratio`) in `overdue`/`info`, plus total playtime (`plays × duration_ms`) and library ranks (`RANK()`) in `info`.
+- **Unified Habit Metrics:** Introduced shared `internal/service/habit_metrics.go` (`ComputeStreaks`, `ComputeSessions`), standardizing session idle gap to 30 minutes in `stats` and reusing `ComputeStreaks` in `wrapped`.
+- **Alias Audit & Query Performance:** Added `scrobbles alias audit`, combined `GetArtistPlayStats` and `GetArtistPlaytimeStats` into single-pass `GetArtistStatsWithPlaytime`, verified `EXPLAIN QUERY PLAN` indexes on 29k+ rows, and cleaned up empty `artist` columns in `top artist`/`overdue artist` CSV exports.
+- **Release Archives:** Organized versioned release notes under `docs/changelogs/` (`v1.0.md`–`v3.4.md`).
+
 ---
 
-_Last updated: December 22, 2026_
+_Last updated: December 26, 2026_

@@ -10,11 +10,14 @@ A fast, modular command-line tool written in Go to sync, normalize, enrich, and 
     - **Rocksky (AT Protocol):** Ingests public `app.rocksky.scrobble` records via the shared AT Protocol resolver without requiring an App Password.
     - **Last.fm (Legacy):** Retained as an optional provider (requires Last.fm Pro for `user.getRecentTracks` history).
 - **Flexible Date Range Builder (`--date`) & Presets:** Supports partial calendar anchors (`YYYY`, `YYYY-MM`, `YYYY-MM-DD`, `today`, `yesterday`) with relative offsets (`+Nd`, `-Nd`, `+Nw`, `-Nw`, `+Nm`, `-Nm`, `+Ny`, `-Ny`) and shorthand presets (`--day`, `--week`, `--month`, `--year`, `--yesterday`, `--last-week`, `--last-month`, `--last-year`).
-- **Alias Normalization, Resolution & Durations (`alias`, `resolve`, `duration`, `dedupe`):** Maps alternate artist/track names via database-backed aliases, links raw scrobble logs to normalized `artists` and `tracks` tables, manages track durations (automatic enrichment plus manual commands with fuzzy matching), and removes cross-provider duplicates.
+- **Alias Normalization, Audit, Resolution & Durations (`alias`, `resolve`, `duration`, `dedupe`):** Maps alternate artist/track names via database-backed aliases, audits conflicts/mismatches/orphans with `alias audit`, links raw scrobble logs to normalized `artists` and `tracks` tables, manages track durations (automatic enrichment plus manual commands with fuzzy matching), and removes cross-provider duplicates.
 - **Listening Analytics:**
-    - **Summaries & Deltas:** `stats` and `top` with `--by` time-series breakdowns and `--compare` period-over-period deltas.
+    - **Summaries, Deltas & Habits:** `stats` and `top` with `--by` time-series breakdowns, `--compare` period-over-period deltas, and unified streak & 30-minute session gap metrics across `stats` and `wrapped`.
+    - **Entity Profiles & Library Ranks:** `info` with total playtime (`plays × duration_ms`), overall/in-artist library ranks (`RANK()`), and normalized overdue score (`0.00`–`1.00`).
+    - **Variance & Discovery:** `diversity` measuring track/artist unique-to-total ratios, top-1 artist concentration, and first-ever discovery rates with streaming low-memory aggregation.
     - **Milestones & Retrospectives:** Chronological `milestone` tracking and `wrapped` reports with `--json` export and `--copy` clipboard support.
-    - **Discovery & Lifecycle:** On This Day (`daily`), forgotten favorites (`overdue`), artist/track lifecycle and momentum (`trajectory` with `--date` and fuzzy suggestions), and chronological listening phases (`eras` with card layout, signature tracks, and `--copy`).
+    - **Discovery & Lifecycle:** On This Day (`daily` with `--date` and discovery birthdays), forgotten favorites (`overdue` with normalized score), artist/track lifecycle and momentum (`trajectory` with `--date` and fuzzy suggestions), and chronological listening phases (`eras` with card layout, signature tracks, and `--copy`).
+- **Machine-Readable Global Output:** Consistent `--format table|json|csv` (with `--json` shorthand) across query commands, automatically disabling interactive pagers for structured exports.
 - **Styled Terminal UI:** Clean, `lipgloss`-powered cards, tables, and timelines with CJK-aware width alignment.
 - **Local-First SQLite + Turso Cloud Replication (`db`, `reset`):** Daily commands run entirely on local SQLite (`modernc.org/sqlite` in WAL mode) using schema v4 storage with automatic migrations. Sync explicitly to/from Turso Cloud via `db pull`, `db push` (including duration flags, `--full`, and `--backfill` fingerprint diffing), clean unused rows with `db prune`, or safely clear a single target (local or Turso) with `reset`.
 - **Lazy Resource Initialization:** Commands that do not need database access (`config`, `version`, `help`) run without opening a database connection.
@@ -32,7 +35,7 @@ curl -fsSL https://raw.githubusercontent.com/mbagusaditya/scrobbles-cli/main/scr
 Install a specific version:
 
 ```bash
-VERSION=v3.3.1 curl -fsSL https://raw.githubusercontent.com/mbagusaditya/scrobbles-cli/main/scripts/install.sh | sh
+VERSION=v3.4.0 curl -fsSL https://raw.githubusercontent.com/mbagusaditya/scrobbles-cli/main/scripts/install.sh | sh
 ```
 
 **Windows (PowerShell):**
@@ -122,18 +125,21 @@ scrobbles config lastfm.api_key=your_lastfm_api_key lastfm.username=your_lastfm_
 ## Quick Start
 
 ```bash
-scrobbles sync                           # Fetch today's scrobbles from active provider
+scrobbles sync                           # Incremental sync from last played timestamp
 scrobbles resolve --durations            # Link raw logs to normalized entities and fetch durations
+scrobbles alias audit                    # Check for alias conflicts, mismatches, and orphans
 scrobbles stats --month --compare        # Monthly summary with period-over-period deltas
 scrobbles top track --limit 10           # Top tracks
-scrobbles daily                          # On This Day listening retrospective
+scrobbles diversity --month --compare    # Listening variance, concentration, and discovery rate
+scrobbles info artist "MyGO!!!!!"        # Playtime, library rank, and normalized overdue score
+scrobbles daily                          # On This Day retrospective & discovery birthdays
 scrobbles overdue                        # Forgotten favorites
 scrobbles trajectory artist "MyGO!!!!!"  # Artist lifecycle & momentum
 scrobbles eras                           # Chronological listening eras
 scrobbles wrapped --year 2026            # Annual retrospective report
 ```
 
-For the full list of commands, subcommands, flags, and examples, see **[docs/commands.md](docs/commands.md)**.
+For the full list of commands, subcommands, flags, and examples, see **[docs/commands.md](docs/commands.md)**. For release history, see **[docs/changelogs/](docs/changelogs/)**.
 
 ## Database Architecture: Local-First & Turso Replication
 
