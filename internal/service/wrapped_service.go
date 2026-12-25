@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"sort"
 	"strings"
 	"time"
 
@@ -93,7 +92,7 @@ func (s *WrappedService) Generate(ctx context.Context, filter model.WrappedFilte
 		report.TopArtistShare = report.TopArtists[0]
 	}
 
-	// 3. Single-pass streaming to calculate monthly trends & single-day binge records
+	// 3. Single-pass streaming to calculate monthly trends, single-day binge records, and streak timestamps
 	var monthCounts [13]int
 	type dayTrackKey struct {
 		date   string
@@ -102,8 +101,7 @@ func (s *WrappedService) Generate(ctx context.Context, filter model.WrappedFilte
 	}
 	dayTrackCounts := make(map[dayTrackKey]int)
 	dayTrackDisplay := make(map[dayTrackKey][2]string) // [canonicalArtist, canonicalTitle]
-
-	dailyCounts := make(map[string]int)
+	var playTimes []time.Time
 
 	err = s.statsRepo.StreamScrobbleRows(ctx, filter.From, filter.To, func(row repository.ScrobbleStatRow) error {
 		t := time.Unix(row.PlayedAt, 0).Local()
@@ -111,8 +109,8 @@ func (s *WrappedService) Generate(ctx context.Context, filter model.WrappedFilte
 			monthCounts[int(t.Month())]++
 		}
 
+		playTimes = append(playTimes, t)
 		dateStr := t.Format("2006-01-02")
-		dailyCounts[dateStr]++
 
 		canonicalArtist := s.resolveArtist(row.RawArtist)
 		canonicalTitle := s.resolveTrack(canonicalArtist, row.RawTitle)
@@ -162,39 +160,15 @@ func (s *WrappedService) Generate(ctx context.Context, filter model.WrappedFilte
 		report.MonthlyTrend = trend
 	}
 
-	// Compute longest consecutive playing days
-	var bestLen int
+	// Compute longest consecutive playing days via shared helper
+	streak := ComputeStreaks(playTimes, time.Now())
 	var bestStart string
-	if len(dailyCounts) > 0 {
-		dates := make([]string, 0, len(dailyCounts))
-		for d := range dailyCounts {
-			dates = append(dates, d)
-		}
-		sort.Strings(dates)
-
-		curLen := 0
-		curStart := ""
-		var prevDay time.Time
-
-		for _, d := range dates {
-			currentDay, _ := time.Parse("2006-01-02", d)
-			if curLen > 0 && currentDay.Sub(prevDay) == 24*time.Hour {
-				curLen++
-			} else {
-				curLen = 1
-				curStart = d
-			}
-			prevDay = currentDay
-
-			if curLen > bestLen {
-				bestLen = curLen
-				bestStart = curStart
-			}
-		}
+	if streak.LongestDays > 0 {
+		bestStart = streak.LongestStart.Format("2006-01-02")
 	}
 
 	report.LongestStreak = model.LongestStreakInfo{
-		Days:      bestLen,
+		Days:      streak.LongestDays,
 		StartDate: bestStart,
 	}
 

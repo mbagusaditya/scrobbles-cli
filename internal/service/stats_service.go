@@ -12,7 +12,7 @@ import (
 
 const (
 	fallbackTrackDurationMs int64         = 210_000 // 3.5 minutes when actual track duration is unavailable
-	sessionMaxIdleGap       time.Duration = 15 * time.Minute
+	sessionMaxIdleGap       time.Duration = defaultSessionMaxGap
 )
 
 type StatsService struct {
