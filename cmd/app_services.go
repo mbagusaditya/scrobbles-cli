@@ -273,3 +273,13 @@ func (a *App) ErasService() (*service.ErasService, error) {
 		return service.NewErasService(repository.NewErasRepository(database), aliasSvc), nil
 	})
 }
+
+func (a *App) DiversityService() (*service.DiversityService, error) {
+	return lazyInit(&a.diversitySvc, func() (*service.DiversityService, error) {
+		database, aliasSvc, err := a.dbAndAlias()
+		if err != nil {
+			return nil, err
+		}
+		return service.NewDiversityService(repository.NewDiversityRepository(database), aliasSvc), nil
+	})
+}
