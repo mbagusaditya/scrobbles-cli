@@ -20,20 +20,23 @@ var (
 )
 
 type overdueJSONItem struct {
-	Rank       int    `json:"rank"`
-	Name       string `json:"name"`
-	Artist     string `json:"artist,omitempty"`
-	TotalPlays int    `json:"total_plays"`
-	LastPlayed string `json:"last_played"`
-	DaysAgo    int    `json:"days_ago"`
-	Score      int    `json:"score"`
+	Rank            int     `json:"rank"`
+	Name            string  `json:"name"`
+	Artist          string  `json:"artist,omitempty"`
+	TotalPlays      int     `json:"total_plays"`
+	LastPlayed      string  `json:"last_played"`
+	DaysAgo         int     `json:"days_ago"`
+	AvgIntervalDays float64 `json:"avg_interval_days"`
+	OverdueRatio    float64 `json:"overdue_ratio"`
+	NormalizedScore float64 `json:"normalized_score"`
+	Score           int     `json:"score"`
 }
 
 var overdueCmd = &cobra.Command{
 	Use:   "overdue [track|artist]",
 	Short: "Surface forgotten favorites not played recently",
 	Long: `Rank high-play tracks or artists not played within a cooldown window
-(default: 90 days) using a decay-weighted score (total_plays * days_since_last_play).
+(default: 90 days) using a normalized overdue score (0.00-1.00, 1 - 1/ratio).
 Defaults to tracks when invoked without a subcommand.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -95,30 +98,43 @@ func runOverdue(cmd *cobra.Command, target model.OverdueTarget) error {
 		data := make([]overdueJSONItem, 0, len(items))
 		for i, item := range items {
 			data = append(data, overdueJSONItem{
-				Rank:       i + 1,
-				Name:       item.Name,
-				Artist:     item.Detail,
-				TotalPlays: item.TotalPlays,
-				LastPlayed: item.LastPlayed.Format(time.RFC3339),
-				DaysAgo:    item.DaysAgo,
-				Score:      int(item.Score),
+				Rank:            i + 1,
+				Name:            item.Name,
+				Artist:          item.Detail,
+				TotalPlays:      item.TotalPlays,
+				LastPlayed:      item.LastPlayed.Format(time.RFC3339),
+				DaysAgo:         item.DaysAgo,
+				AvgIntervalDays: item.AvgIntervalDays,
+				OverdueRatio:    item.OverdueRatio,
+				NormalizedScore: item.NormalizedScore,
+				Score:           int(item.Score),
 			})
 		}
 		return output.WriteEnvelope(os.Stdout, fmt.Sprintf("overdue %s", string(target)), nil, data)
 
 	case output.FormatCSV:
-		headers := []string{"rank", "name", "artist", "total_plays", "last_played", "days_ago", "score"}
+		includeArtist := target == model.OverdueTargetTrack
+		headers := []string{"rank", "name"}
+		if includeArtist {
+			headers = append(headers, "artist")
+		}
+		headers = append(headers, "total_plays", "last_played", "days_ago", "overdue_ratio", "normalized_score", "score")
+
 		rows := make([][]string, 0, len(items))
 		for i, item := range items {
-			rows = append(rows, []string{
-				strconv.Itoa(i + 1),
-				item.Name,
-				item.Detail,
+			row := []string{strconv.Itoa(i + 1), item.Name}
+			if includeArtist {
+				row = append(row, item.Detail)
+			}
+			row = append(row,
 				strconv.Itoa(item.TotalPlays),
 				item.LastPlayed.Format("2006-01-02"),
 				strconv.Itoa(item.DaysAgo),
+				fmt.Sprintf("%.2f", item.OverdueRatio),
+				fmt.Sprintf("%.2f", item.NormalizedScore),
 				strconv.Itoa(int(item.Score)),
-			})
+			)
+			rows = append(rows, row)
 		}
 		return output.WriteCSV(os.Stdout, headers, rows)
 	}
@@ -147,6 +163,7 @@ func runOverdue(cmd *cobra.Command, target model.OverdueTarget) error {
 		ui.Column{Header: "Plays", Align: ui.AlignRight},
 		ui.Column{Header: "Last Played", Align: ui.AlignLeft},
 		ui.Column{Header: "Days Ago", Align: ui.AlignRight},
+		ui.Column{Header: "Ratio", Align: ui.AlignRight},
 		ui.Column{Header: "Score", Align: ui.AlignRight},
 	)
 
@@ -160,7 +177,8 @@ func runOverdue(cmd *cobra.Command, target model.OverdueTarget) error {
 			formatNumber(item.TotalPlays),
 			item.LastPlayed.Format("2006-01-02"),
 			formatNumber(item.DaysAgo),
-			formatNumber(int(item.Score)),
+			fmt.Sprintf("%.1fx", item.OverdueRatio),
+			fmt.Sprintf("%.2f", item.NormalizedScore),
 		)
 		tbl.AddRow(row...)
 	}

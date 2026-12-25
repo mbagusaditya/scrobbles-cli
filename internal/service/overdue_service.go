@@ -16,7 +16,7 @@ const (
 	defaultOverdueLimit    = 10
 )
 
-// OverdueService ranks forgotten favorites by total_plays * days_since_last_play.
+// OverdueService ranks forgotten favorites by normalized overdue score (1 - 1/ratio).
 type OverdueService struct {
 	repo  repository.OverdueRepository
 	alias *AliasService
@@ -27,6 +27,29 @@ func NewOverdueService(repo repository.OverdueRepository, alias *AliasService) *
 		repo:  repo,
 		alias: alias,
 	}
+}
+
+func computeNormalizedOverdue(firstPlayed, lastPlayed, now time.Time, totalPlays int) (avgIntervalDays, ratio, normalizedScore float64) {
+	if totalPlays <= 1 || firstPlayed.IsZero() || lastPlayed.IsZero() {
+		return 0, 0, 0
+	}
+	spanDays := lastPlayed.Sub(firstPlayed).Hours() / 24.0
+	if spanDays <= 0 {
+		return 0, 0, 0
+	}
+	avgIntervalDays = spanDays / float64(totalPlays-1)
+	if avgIntervalDays <= 0 {
+		return 0, 0, 0
+	}
+	daysAgo := now.Sub(lastPlayed).Hours() / 24.0
+	if daysAgo <= 0 {
+		return avgIntervalDays, 0, 0
+	}
+	ratio = daysAgo / avgIntervalDays
+	if ratio > 1.0 {
+		normalizedScore = 1.0 - (1.0 / ratio)
+	}
+	return avgIntervalDays, ratio, normalizedScore
 }
 
 func (s *OverdueService) GetOverdue(ctx context.Context, filter model.OverdueFilter) ([]model.OverdueItem, error) {
@@ -66,18 +89,23 @@ func (s *OverdueService) GetOverdue(ctx context.Context, filter model.OverdueFil
 			key = aliasKey(detail, name)
 		}
 
+		first := time.Unix(r.FirstPlayed, 0).Local()
 		last := time.Unix(r.LastPlayed, 0).Local()
 		if existing, ok := merged[key]; ok {
 			existing.TotalPlays += r.TotalPlays
+			if existing.FirstPlayed.IsZero() || first.Before(existing.FirstPlayed) {
+				existing.FirstPlayed = first
+			}
 			if last.After(existing.LastPlayed) {
 				existing.LastPlayed = last
 			}
 		} else {
 			merged[key] = &model.OverdueItem{
-				Name:       name,
-				Detail:     detail,
-				TotalPlays: r.TotalPlays,
-				LastPlayed: last,
+				Name:        name,
+				Detail:      detail,
+				TotalPlays:  r.TotalPlays,
+				FirstPlayed: first,
+				LastPlayed:  last,
 			}
 		}
 	}
@@ -93,10 +121,16 @@ func (s *OverdueService) GetOverdue(ctx context.Context, filter model.OverdueFil
 		}
 		item.DaysAgo = daysAgo
 		item.Score = int64(item.TotalPlays) * int64(daysAgo)
+		item.AvgIntervalDays, item.OverdueRatio, item.NormalizedScore = computeNormalizedOverdue(
+			item.FirstPlayed, item.LastPlayed, filter.Now, item.TotalPlays,
+		)
 		results = append(results, *item)
 	}
 
 	sort.Slice(results, func(i, j int) bool {
+		if results[i].NormalizedScore != results[j].NormalizedScore {
+			return results[i].NormalizedScore > results[j].NormalizedScore
+		}
 		if results[i].Score != results[j].Score {
 			return results[i].Score > results[j].Score
 		}

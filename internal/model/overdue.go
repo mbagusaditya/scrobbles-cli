@@ -19,12 +19,16 @@ type OverdueFilter struct {
 	Now      time.Time
 }
 
-// OverdueItem represents a forgotten favorite ranked by total_plays * days_since_last_play.
+// OverdueItem represents a forgotten favorite ranked by normalized overdue score.
 type OverdueItem struct {
-	Name       string
-	Detail     string // Artist name for tracks; empty for artists
-	TotalPlays int
-	LastPlayed time.Time
-	DaysAgo    int
-	Score      int64
+	Name            string
+	Detail          string // Artist name for tracks; empty for artists
+	TotalPlays      int
+	FirstPlayed     time.Time
+	LastPlayed      time.Time
+	DaysAgo         int
+	AvgIntervalDays float64
+	OverdueRatio    float64
+	NormalizedScore float64 // 0.00 - 1.00 (1 - 1/ratio when ratio > 1.0)
+	Score           int64   // Legacy decay score (total_plays * days_ago)
 }

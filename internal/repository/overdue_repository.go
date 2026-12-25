@@ -6,12 +6,13 @@ import (
 	"fmt"
 )
 
-// RawEntityPlay holds unmerged play count and latest unix timestamp for a track or artist.
+// RawEntityPlay holds unmerged play count and timestamp bounds for a track or artist.
 type RawEntityPlay struct {
-	Name       string
-	Detail     string
-	TotalPlays int
-	LastPlayed int64
+	Name        string
+	Detail      string
+	TotalPlays  int
+	FirstPlayed int64
+	LastPlayed  int64
 }
 
 // OverdueRepository fetches unmerged entity play summaries so alias merging runs in the service layer.
@@ -36,6 +37,7 @@ func (r *sqlOverdueRepository) FetchTrackPlaySummaries(ctx context.Context) ([]R
 			MIN(TRIM(COALESCE(sl.raw_title, t.title, ''))),
 			MIN(TRIM(COALESCE(sl.raw_artist, a.name, ''))),
 			COUNT(*) AS play_count,
+			MIN(sl.played_at) AS first_played,
 			MAX(sl.played_at) AS last_played
 		FROM scrobble_logs sl
 		LEFT JOIN tracks t ON t.id = sl.track_id
@@ -52,7 +54,7 @@ func (r *sqlOverdueRepository) FetchTrackPlaySummaries(ctx context.Context) ([]R
 	var results []RawEntityPlay
 	for rows.Next() {
 		var row RawEntityPlay
-		if err := rows.Scan(&row.Name, &row.Detail, &row.TotalPlays, &row.LastPlayed); err != nil {
+		if err := rows.Scan(&row.Name, &row.Detail, &row.TotalPlays, &row.FirstPlayed, &row.LastPlayed); err != nil {
 			return nil, fmt.Errorf("failed to scan track play summary: %w", err)
 		}
 		results = append(results, row)
@@ -65,6 +67,7 @@ func (r *sqlOverdueRepository) FetchArtistPlaySummaries(ctx context.Context) ([]
 		SELECT
 			MIN(TRIM(COALESCE(sl.raw_artist, a.name, ''))),
 			COUNT(*) AS play_count,
+			MIN(sl.played_at) AS first_played,
 			MAX(sl.played_at) AS last_played
 		FROM scrobble_logs sl
 		LEFT JOIN tracks t ON t.id = sl.track_id
@@ -81,7 +84,7 @@ func (r *sqlOverdueRepository) FetchArtistPlaySummaries(ctx context.Context) ([]
 	var results []RawEntityPlay
 	for rows.Next() {
 		var row RawEntityPlay
-		if err := rows.Scan(&row.Name, &row.TotalPlays, &row.LastPlayed); err != nil {
+		if err := rows.Scan(&row.Name, &row.TotalPlays, &row.FirstPlayed, &row.LastPlayed); err != nil {
 			return nil, fmt.Errorf("failed to scan artist play summary: %w", err)
 		}
 		results = append(results, row)
