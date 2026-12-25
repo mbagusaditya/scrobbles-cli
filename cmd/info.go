@@ -83,6 +83,23 @@ func init() {
 	infoCmd.PersistentFlags().BoolVar(&infoLastYear, "last-year", false, "Previous calendar year statistics")
 }
 
+func formatTotalPlaytime(totalSec int64) string {
+	if totalSec <= 0 {
+		return "-"
+	}
+	days := totalSec / 86400
+	rem := totalSec % 86400
+	hours := rem / 3600
+	mins := (rem % 3600) / 60
+	if days > 0 {
+		return fmt.Sprintf("%dd %dh %dm", days, hours, mins)
+	}
+	if hours > 0 {
+		return fmt.Sprintf("%dh %dm", hours, mins)
+	}
+	return fmt.Sprintf("%dm %ds", mins, rem%60)
+}
+
 func runInfo(cmd *cobra.Command, targetType, query string) error {
 	ctx := cmd.Context()
 	format := getOutputFormat()
@@ -178,6 +195,24 @@ func runInfo(cmd *cobra.Command, targetType, query string) error {
 	}
 
 	if res.UserPlaycount > 0 {
+		if res.RankOverall > 0 {
+			rankVal := fmt.Sprintf("#%s overall", formatNumber(res.RankOverall))
+			if res.Type == "Track" && res.RankInArtist > 0 && res.Artist != "" {
+				rankVal += fmt.Sprintf("  |  #%s in %s", formatNumber(res.RankInArtist), res.Artist)
+			}
+			statRows = append(statRows, ui.KV{Label: "Library Rank", Value: rankVal})
+		}
+		if res.Type == "Track" || res.Type == "Artist" {
+			ptVal := "- (duration unset)"
+			if res.TotalPlaytimeSec > 0 {
+				ptVal = formatTotalPlaytime(res.TotalPlaytimeSec)
+				if res.Type == "Artist" && res.PlaytimeTracksTotal > 0 && res.PlaytimeTracksWithDur < res.PlaytimeTracksTotal {
+					ptVal += fmt.Sprintf(" (from %d/%d tracks)", res.PlaytimeTracksWithDur, res.PlaytimeTracksTotal)
+				}
+			}
+			statRows = append(statRows, ui.KV{Label: "Total Playtime", Value: ptVal})
+		}
+
 		statRows = append(statRows,
 			ui.KV{
 				Label: "Share Ratio",
@@ -200,6 +235,19 @@ func runInfo(cmd *cobra.Command, targetType, query string) error {
 				Value: res.LastHeard.Format("2006-01-02 15:04"),
 			},
 		)
+
+		if res.AvgIntervalDays > 0 {
+			overdueVal := fmt.Sprintf("%.2f (on schedule)", res.OverdueScore)
+			if res.OverdueRatio > 1.0 {
+				overdueVal = fmt.Sprintf("%.2f (%.1fx avg interval)", res.OverdueScore, res.OverdueRatio)
+			}
+			statRows = append(statRows, ui.KV{
+				Label:     "Overdue Score",
+				Value:     overdueVal,
+				Highlight: res.OverdueScore >= 0.50,
+			})
+		}
+
 		fmt.Println(ui.KeyValues(statRows))
 
 		if res.UnresolvedCount > 0 {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/mbagusaditya/scrobbles-cli/internal/model"
 	"github.com/mbagusaditya/scrobbles-cli/internal/repository"
@@ -31,7 +32,7 @@ func (s *InfoService) GetArtistInfo(ctx context.Context, filter model.InfoFilter
 
 	canonicalArtist, artistVariants := s.expandArtistVariants(rawArtist)
 
-	stat, err := s.repo.GetArtistPlayStats(ctx, artistVariants, filter.From, filter.To)
+	stat, pt, err := s.repo.GetArtistStatsWithPlaytime(ctx, artistVariants, filter.From, filter.To)
 	if err != nil {
 		return nil, err
 	}
@@ -41,6 +42,17 @@ func (s *InfoService) GetArtistInfo(ctx context.Context, filter model.InfoFilter
 	if meta, err := s.repo.GetLocalArtistMetadata(ctx, artistVariants); err == nil && meta != nil {
 		res.MBID = meta.MBID
 		res.ImageURL = meta.ImageURL
+	}
+
+	if res.UserPlaycount > 0 {
+		if pt != nil {
+			res.TotalPlaytimeSec = pt.TotalPlaytimeSec
+			res.PlaytimeTracksWithDur = pt.TracksWithDur
+			res.PlaytimeTracksTotal = pt.TracksTotal
+		}
+		if rnk, err := s.repo.GetArtistRankOverall(ctx, artistVariants, filter.From, filter.To); err == nil {
+			res.RankOverall = rnk
+		}
 	}
 
 	return res, nil
@@ -85,6 +97,18 @@ func (s *InfoService) GetTrackInfo(ctx context.Context, filter model.InfoFilter)
 		res.CoverURL = meta.CoverURL
 		if meta.DurationMs > 0 {
 			res.DurationSec = int(meta.DurationMs / 1000)
+			if res.UserPlaycount > 0 {
+				res.TotalPlaytimeSec = int64(res.UserPlaycount) * int64(res.DurationSec)
+			}
+		}
+	}
+
+	if res.UserPlaycount > 0 {
+		if rnk, err := s.repo.GetTrackRankOverall(ctx, artistVariants, titleVariants, filter.From, filter.To); err == nil {
+			res.RankOverall = rnk
+		}
+		if rnkArtist, err := s.repo.GetTrackRankInArtist(ctx, artistVariants, titleVariants, filter.From, filter.To); err == nil {
+			res.RankInArtist = rnkArtist
 		}
 	}
 
@@ -187,6 +211,8 @@ func buildBaseInfoResult(entityType, name, artist string, stat *repository.Entit
 		shareRatio = (float64(stat.UserPlays) / float64(stat.TotalLibrary)) * 100.0
 	}
 
+	avgInterval, ratio, score := computeNormalizedOverdue(stat.FirstHeard, stat.LastHeard, time.Now(), stat.UserPlays)
+
 	return &model.EntityInfoResult{
 		Type:            entityType,
 		Name:            name,
@@ -200,6 +226,9 @@ func buildBaseInfoResult(entityType, name, artist string, stat *repository.Entit
 		FirstHeard:      stat.FirstHeard,
 		LastHeard:       stat.LastHeard,
 		AliasVariants:   aliases,
+		AvgIntervalDays: avgInterval,
+		OverdueRatio:    ratio,
+		OverdueScore:    score,
 	}
 }
 
