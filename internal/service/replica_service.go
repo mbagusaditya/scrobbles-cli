@@ -15,7 +15,8 @@ const (
 )
 
 // ReplicaService orchestrates bidirectional synchronization between local SQLite
-// and Turso Cloud using Watermark, Full, or Fingerprint-Diff Backfill + Scoped Master strategies.
+// and Turso Cloud using Watermark, Full, Fingerprint-Diff Backfill + Scoped Master,
+// or Aliases-Only strategies.
 type ReplicaService struct {
 	localRepo  *repository.ReplicaRepository
 	remoteRepo *repository.ReplicaRepository
@@ -70,6 +71,12 @@ func (s *ReplicaService) transfer(
 	// Sync alias tables first so alias-only changes replicate even when no new scrobbles exist.
 	if err := s.syncAliases(ctx, src, dst, res, onProgress); err != nil {
 		return nil, err
+	}
+
+	// Short-circuit: when --aliases-only is set, do not touch scrobble_logs, artists, or tracks.
+	if opts.AliasesOnly {
+		res.Duration = time.Since(start)
+		return res, nil
 	}
 
 	srcLogs, err := s.collectCandidateLogs(ctx, src, dst, opts, res, onProgress)

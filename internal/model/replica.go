@@ -14,6 +14,7 @@ const (
 type ReplicaOptions struct {
 	Full             bool // Transfer all rows without watermark truncation
 	Backfill         bool // Diff fingerprints and transfer only missing records across any time range
+	AliasesOnly      bool // Sync only artist_aliases and track_aliases without touching scrobble_logs
 	BatchSize        int  // Transaction batch size per stage (default 500)
 	WithoutDurations bool // Push: skip overwriting duration_ms on Turso Cloud
 	WithDurations    bool // Pull: overwrite local duration_ms from Turso Cloud

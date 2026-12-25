@@ -12,6 +12,7 @@ import (
 var (
 	dbSyncFull             bool
 	dbSyncBackfill         bool
+	dbSyncAliasesOnly      bool
 	dbSyncBatchSize        int
 	dbPushWithoutDurations bool
 	dbPullWithDurations    bool
@@ -56,6 +57,7 @@ func init() {
 	for _, sub := range []*cobra.Command{dbPushCmd, dbPullCmd} {
 		sub.Flags().BoolVar(&dbSyncFull, "full", false, "Sync full history without incremental watermark")
 		sub.Flags().BoolVar(&dbSyncBackfill, "backfill", false, "Diff fingerprints across all dates and transfer only missing records")
+		sub.Flags().BoolVar(&dbSyncAliasesOnly, "aliases-only", false, "Sync only artist_aliases and track_aliases without touching scrobble_logs")
 		sub.Flags().IntVarP(&dbSyncBatchSize, "batch-size", "b", 500, "Rows per transaction batch (default 500, max 5000)")
 	}
 	dbPushCmd.Flags().BoolVar(&dbPushWithoutDurations, "without-durations", false, "Do not overwrite duration_ms on Turso Cloud")
@@ -63,6 +65,9 @@ func init() {
 }
 
 func runDBTransfer(cmd *cobra.Command, dir model.ReplicaDirection) error {
+	if dbSyncAliasesOnly && (dbSyncFull || dbSyncBackfill) {
+		return fmt.Errorf("--aliases-only cannot be combined with --full or --backfill")
+	}
 	if dbSyncFull && dbSyncBackfill {
 		return fmt.Errorf("--full and --backfill cannot be used together")
 	}
@@ -76,7 +81,9 @@ func runDBTransfer(cmd *cobra.Command, dir model.ReplicaDirection) error {
 	}
 
 	modeLabel := "Incremental"
-	if dbSyncFull {
+	if dbSyncAliasesOnly {
+		modeLabel = "Aliases Only"
+	} else if dbSyncFull {
 		modeLabel = "Full Sync"
 	} else if dbSyncBackfill {
 		modeLabel = "Backfill (Fingerprint Diff)"
@@ -110,6 +117,7 @@ func runDBTransfer(cmd *cobra.Command, dir model.ReplicaDirection) error {
 	opts := model.ReplicaOptions{
 		Full:             dbSyncFull,
 		Backfill:         dbSyncBackfill,
+		AliasesOnly:      dbSyncAliasesOnly,
 		BatchSize:        batchSize,
 		WithoutDurations: dbPushWithoutDurations,
 		WithDurations:    dbPullWithDurations,
@@ -130,7 +138,7 @@ func runDBTransfer(cmd *cobra.Command, dir model.ReplicaDirection) error {
 	fmt.Println()
 
 	rows := make([]ui.KV, 0, 6)
-	if dbSyncBackfill {
+	if !dbSyncAliasesOnly && dbSyncBackfill {
 		rows = append(rows, ui.KV{
 			Label:     "Missing Found",
 			Value:     formatNumber(res.MissingDetected),
@@ -146,23 +154,27 @@ func runDBTransfer(cmd *cobra.Command, dir model.ReplicaDirection) error {
 			Label: "Track Aliases",
 			Value: fmt.Sprintf("%s processed (%s synced)", formatNumber(res.TrackAliasesProcessed), formatNumber(res.TrackAliasesSynced)),
 		},
-		ui.KV{
-			Label: "Artists",
-			Value: fmt.Sprintf("%s processed (%s new)", formatNumber(res.ArtistsProcessed), formatNumber(res.ArtistsInserted)),
-		},
-		ui.KV{
-			Label: "Tracks",
-			Value: fmt.Sprintf("%s processed (%s new)", formatNumber(res.TracksProcessed), formatNumber(res.TracksInserted)),
-		},
-		ui.KV{
-			Label:     "Scrobble Logs",
-			Value:     fmt.Sprintf("%s processed (%s synced)", formatNumber(res.LogsProcessed), formatNumber(res.LogsInserted)),
-			Highlight: res.LogsInserted > 0,
-		},
 	)
+	if !dbSyncAliasesOnly {
+		rows = append(rows,
+			ui.KV{
+				Label: "Artists",
+				Value: fmt.Sprintf("%s processed (%s new)", formatNumber(res.ArtistsProcessed), formatNumber(res.ArtistsInserted)),
+			},
+			ui.KV{
+				Label: "Tracks",
+				Value: fmt.Sprintf("%s processed (%s new)", formatNumber(res.TracksProcessed), formatNumber(res.TracksInserted)),
+			},
+			ui.KV{
+				Label:     "Scrobble Logs",
+				Value:     fmt.Sprintf("%s processed (%s synced)", formatNumber(res.LogsProcessed), formatNumber(res.LogsInserted)),
+				Highlight: res.LogsInserted > 0,
+			},
+		)
+	}
 	fmt.Println(ui.KeyValues(rows))
 
-	if dir == model.DirectionPull && res.DurationsSkipped > 0 {
+	if !dbSyncAliasesOnly && dir == model.DirectionPull && res.DurationsSkipped > 0 {
 		fmt.Println()
 		fmt.Println(ui.Tip(fmt.Sprintf(
 			"Info: %s track(s) in Turso have duration values not applied locally. Re-run with --with-durations to sync them.",
