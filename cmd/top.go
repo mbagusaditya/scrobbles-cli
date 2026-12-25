@@ -237,18 +237,22 @@ func runTop(cmd *cobra.Command, targetType string) error {
 		return nil
 
 	case output.FormatCSV:
-		headers := []string{"rank", "name", "artist", "count"}
+		includeArtist := targetType != "Artist"
+		headers := []string{"rank", "name"}
+		if includeArtist {
+			headers = append(headers, "artist")
+		}
+		headers = append(headers, "count")
 		if topCompare {
 			headers = append(headers, "prev_rank", "prev_count")
 		}
 		rows := make([][]string, 0, len(items))
 		for i, item := range items {
-			row := []string{
-				strconv.Itoa(i + 1),
-				item.Name,
-				item.Detail,
-				strconv.Itoa(item.Count),
+			row := []string{strconv.Itoa(i + 1), item.Name}
+			if includeArtist {
+				row = append(row, item.Detail)
 			}
+			row = append(row, strconv.Itoa(item.Count))
 			if topCompare {
 				row = append(row, strconv.Itoa(item.PrevRank), strconv.Itoa(item.PrevCount))
 			}
