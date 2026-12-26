@@ -25,7 +25,8 @@ Examples:
   scrobbles config tealfm.identifier=alice.bsky.social
   scrobbles config rocksky.identifier=alice.bsky.social
   scrobbles config db.path=/path/to/scrobbles.db
-  scrobbles config db.path=`,
+  scrobbles config db.path=
+  scrobbles config turso.url=libsql://your-db.turso.io turso.auth_token=your_token`,
 	RunE: runConfig,
 }
 
@@ -44,7 +45,8 @@ func runConfig(cmd *cobra.Command, args []string) error {
 			cfg.ListenBrainz.Username, cfg.ListenBrainz.Token,
 			cfg.TealFM.Identifier, cfg.TealFM.PDSURL,
 			cfg.Rocksky.Identifier, cfg.Rocksky.PDSURL,
-			cfg.LastFM.Username, cfg.LastFM.APIKey)
+			cfg.LastFM.Username, cfg.LastFM.APIKey,
+			cfg.DatabaseURL, cfg.DatabaseAuthToken)
 		return nil
 	}
 
@@ -82,7 +84,7 @@ func runConfig(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func printActiveConfig(path, localDBPath, localDBSource, source, lbUser, lbToken, tealID, tealPDS, rockID, rockPDS, lfmUser, lfmKey string) {
+func printActiveConfig(path, localDBPath, localDBSource, source, lbUser, lbToken, tealID, tealPDS, rockID, rockPDS, lfmUser, lfmKey, tursoURL, tursoToken string) {
 	sourceVal := source
 	if source == provider.SourceLastFM {
 		sourceVal += " (Pro Only for recent tracks)"
@@ -126,6 +128,13 @@ func printActiveConfig(path, localDBPath, localDBSource, source, lbUser, lbToken
 	fmt.Println(ui.KeyValues([]ui.KV{
 		{Label: "lastfm.username", Value: valueOrUnset(lfmUser)},
 		{Label: "lastfm.api_key", Value: maskSecret(lfmKey)},
+	}))
+
+	fmt.Println()
+	fmt.Println(ui.SectionHeading("Turso Cloud"))
+	fmt.Println(ui.KeyValues([]ui.KV{
+		{Label: "turso.url", Value: valueOrUnset(tursoURL)},
+		{Label: "turso.auth_token", Value: maskSecret(tursoToken)},
 	}))
 }
 

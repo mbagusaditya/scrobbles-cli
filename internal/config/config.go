@@ -14,6 +14,15 @@ import (
 	"github.com/mbagusaditya/scrobbles-cli/internal/provider"
 )
 
+// AppEnvironment is overridden at build time via -ldflags for release builds.
+// Valid values: "development" (default) | "production".
+var AppEnvironment = "development"
+
+// IsProduction reports whether the binary was built in production mode.
+func IsProduction() bool {
+	return strings.EqualFold(strings.TrimSpace(AppEnvironment), "production")
+}
+
 type ListenBrainzConfig struct {
 	Username string `json:"username"`
 	Token    string `json:"token"`
@@ -39,9 +48,15 @@ type DBConfig struct {
 	Path string `json:"path,omitempty"`
 }
 
+type TursoConfig struct {
+	URL       string `json:"url,omitempty"`
+	AuthToken string `json:"auth_token,omitempty"`
+}
+
 type FileConfig struct {
 	Source       string             `json:"source"`
 	DB           *DBConfig          `json:"db,omitempty"`
+	Turso        *TursoConfig       `json:"turso,omitempty"`
 	ListenBrainz ListenBrainzConfig `json:"listenbrainz"`
 	TealFM       TealFMConfig       `json:"tealfm"`
 	Rocksky      RockskyConfig      `json:"rocksky"`
@@ -57,6 +72,7 @@ type Config struct {
 
 	Source       string
 	DB           DBConfig
+	Turso        TursoConfig
 	ListenBrainz ListenBrainzConfig
 	TealFM       TealFMConfig
 	Rocksky      RockskyConfig
@@ -72,10 +88,13 @@ func DefaultConfigPath() (string, error) {
 	return filepath.Join(configDir, "scrobbles", "config.json"), nil
 }
 
-// Load reads runtime configuration from config.json as the primary source,
-// falling back to environment variables (.env or config.env) for unset fields.
+// Load reads runtime configuration.
+//   - production: config.json only (no .env loading, no app env var overrides).
+//   - development: loads .env / config.env, env first -> config.json fallback.
 func Load() (*Config, error) {
-	loadEnvironment()
+	if !IsProduction() {
+		loadEnvironment()
+	}
 
 	cfgPath, err := DefaultConfigPath()
 	if err != nil {
@@ -91,23 +110,29 @@ func Load() (*Config, error) {
 	if fileCfg.DB != nil {
 		dbCfg = *fileCfg.DB
 	}
-	localPath, localSource := resolveLocalDBPath(dbCfg.Path)
-
-	cfg := &Config{
-		ConfigFilePath:    cfgPath,
-		LocalDBPath:       localPath,
-		LocalDBSource:     localSource,
-		DatabaseURL:       strings.TrimSpace(os.Getenv("DATABASE_URL")),
-		DatabaseAuthToken: strings.TrimSpace(os.Getenv("DATABASE_AUTH_TOKEN")),
-		Source:            strings.ToUpper(strings.TrimSpace(fileCfg.Source)),
-		DB:                dbCfg,
-		ListenBrainz:      fileCfg.ListenBrainz,
-		TealFM:            fileCfg.TealFM,
-		Rocksky:           fileCfg.Rocksky,
-		LastFM:            fileCfg.LastFM,
+	var tursoCfg TursoConfig
+	if fileCfg.Turso != nil {
+		tursoCfg = *fileCfg.Turso
 	}
 
-	applyEnvFallbacks(cfg)
+	cfg := &Config{
+		ConfigFilePath: cfgPath,
+		Source:         strings.ToUpper(strings.TrimSpace(fileCfg.Source)),
+		DB:             dbCfg,
+		Turso:          tursoCfg,
+		ListenBrainz:   fileCfg.ListenBrainz,
+		TealFM:         fileCfg.TealFM,
+		Rocksky:        fileCfg.Rocksky,
+		LastFM:         fileCfg.LastFM,
+	}
+
+	if !IsProduction() {
+		applyEnvOverrides(cfg)
+	}
+
+	cfg.LocalDBPath, cfg.LocalDBSource = resolveLocalDBPath(cfg.DB.Path, !IsProduction())
+	cfg.DatabaseURL = strings.TrimSpace(cfg.Turso.URL)
+	cfg.DatabaseAuthToken = strings.TrimSpace(cfg.Turso.AuthToken)
 
 	if cfg.Source == "" {
 		cfg.Source = provider.SourceListenBrainz
@@ -165,9 +190,20 @@ func (c *Config) Save() error {
 		dbCfg = &DBConfig{Path: p}
 	}
 
+	var tursoCfg *TursoConfig
+	tursoURL := strings.TrimSpace(c.Turso.URL)
+	tursoToken := strings.TrimSpace(c.Turso.AuthToken)
+	if tursoURL != "" || tursoToken != "" {
+		tursoCfg = &TursoConfig{
+			URL:       tursoURL,
+			AuthToken: tursoToken,
+		}
+	}
+
 	fc := FileConfig{
 		Source:       strings.ToUpper(strings.TrimSpace(c.Source)),
 		DB:           dbCfg,
+		Turso:        tursoCfg,
 		ListenBrainz: c.ListenBrainz,
 		TealFM:       c.TealFM,
 		Rocksky:      c.Rocksky,
@@ -202,7 +238,13 @@ func (c *Config) Set(key, value string) error {
 		}
 	case "db.path", "local_db_path":
 		c.DB.Path = val
-		c.LocalDBPath, c.LocalDBSource = resolveLocalDBPath(c.DB.Path)
+		c.LocalDBPath, c.LocalDBSource = resolveLocalDBPath(c.DB.Path, !IsProduction())
+	case "turso.url", "turso_database_url", "database_url":
+		c.Turso.URL = val
+		c.DatabaseURL = val
+	case "turso.auth_token", "turso_auth_token", "database_auth_token":
+		c.Turso.AuthToken = val
+		c.DatabaseAuthToken = val
 	case "listenbrainz.username", "listenbrainz_username":
 		c.ListenBrainz.Username = val
 	case "listenbrainz.token", "listenbrainz_token":
@@ -231,11 +273,11 @@ func (c *Config) Set(key, value string) error {
 // ValidateRemote checks Turso credentials lazily when running `scrobbles db` commands.
 func (c *Config) ValidateRemote() error {
 	var missing []string
-	if c.DatabaseURL == "" {
-		missing = append(missing, "DATABASE_URL")
+	if strings.TrimSpace(c.DatabaseURL) == "" {
+		missing = append(missing, "turso.url")
 	}
-	if c.DatabaseAuthToken == "" {
-		missing = append(missing, "DATABASE_AUTH_TOKEN")
+	if strings.TrimSpace(c.DatabaseAuthToken) == "" {
+		missing = append(missing, "turso.auth_token")
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("incomplete Turso configuration (required for push/pull): %s", strings.Join(missing, ", "))
@@ -243,47 +285,63 @@ func (c *Config) ValidateRemote() error {
 	return nil
 }
 
-func applyEnvFallbacks(cfg *Config) {
-	if cfg.Source == "" {
-		if v := strings.ToUpper(strings.TrimSpace(os.Getenv("SCROBBLE_SOURCE"))); v != "" {
-			cfg.Source = v
-		}
+// applyEnvOverrides applies non-empty env vars on top of config.json (development mode only).
+func applyEnvOverrides(cfg *Config) {
+	if v := firstNonEmptyEnv("SOURCE", "SCROBBLE_SOURCE"); v != "" {
+		cfg.Source = strings.ToUpper(v)
 	}
-	if cfg.ListenBrainz.Username == "" {
-		cfg.ListenBrainz.Username = strings.TrimSpace(os.Getenv("LISTENBRAINZ_USERNAME"))
+	if v := firstNonEmptyEnv("TURSO_DATABASE_URL", "DATABASE_URL"); v != "" {
+		cfg.Turso.URL = v
 	}
-	if cfg.ListenBrainz.Token == "" {
-		cfg.ListenBrainz.Token = strings.TrimSpace(os.Getenv("LISTENBRAINZ_TOKEN"))
+	if v := firstNonEmptyEnv("TURSO_AUTH_TOKEN", "DATABASE_AUTH_TOKEN"); v != "" {
+		cfg.Turso.AuthToken = v
 	}
-	if cfg.TealFM.Identifier == "" {
-		cfg.TealFM.Identifier = strings.TrimSpace(os.Getenv("TEALFM_IDENTIFIER"))
+	if v := strings.TrimSpace(os.Getenv("LISTENBRAINZ_USERNAME")); v != "" {
+		cfg.ListenBrainz.Username = v
 	}
-	if cfg.TealFM.PDSURL == "" {
-		cfg.TealFM.PDSURL = strings.TrimSpace(os.Getenv("TEALFM_PDS_URL"))
+	if v := strings.TrimSpace(os.Getenv("LISTENBRAINZ_TOKEN")); v != "" {
+		cfg.ListenBrainz.Token = v
 	}
-	if cfg.Rocksky.Identifier == "" {
-		cfg.Rocksky.Identifier = strings.TrimSpace(os.Getenv("ROCKSKY_IDENTIFIER"))
+	if v := strings.TrimSpace(os.Getenv("TEALFM_IDENTIFIER")); v != "" {
+		cfg.TealFM.Identifier = v
 	}
-	if cfg.Rocksky.PDSURL == "" {
-		cfg.Rocksky.PDSURL = strings.TrimSpace(os.Getenv("ROCKSKY_PDS_URL"))
+	if v := strings.TrimSpace(os.Getenv("TEALFM_PDS_URL")); v != "" {
+		cfg.TealFM.PDSURL = v
 	}
-	if cfg.LastFM.Username == "" {
-		cfg.LastFM.Username = strings.TrimSpace(os.Getenv("LASTFM_USERNAME"))
+	if v := strings.TrimSpace(os.Getenv("ROCKSKY_IDENTIFIER")); v != "" {
+		cfg.Rocksky.Identifier = v
 	}
-	if cfg.LastFM.APIKey == "" {
-		cfg.LastFM.APIKey = strings.TrimSpace(os.Getenv("LASTFM_API_KEY"))
+	if v := strings.TrimSpace(os.Getenv("ROCKSKY_PDS_URL")); v != "" {
+		cfg.Rocksky.PDSURL = v
 	}
-	if cfg.LastFM.SharedSecret == "" {
-		cfg.LastFM.SharedSecret = strings.TrimSpace(os.Getenv("LASTFM_SHARED_SECRET"))
+	if v := strings.TrimSpace(os.Getenv("LASTFM_USERNAME")); v != "" {
+		cfg.LastFM.Username = v
+	}
+	if v := strings.TrimSpace(os.Getenv("LASTFM_API_KEY")); v != "" {
+		cfg.LastFM.APIKey = v
+	}
+	if v := strings.TrimSpace(os.Getenv("LASTFM_SHARED_SECRET")); v != "" {
+		cfg.LastFM.SharedSecret = v
 	}
 }
 
-func resolveLocalDBPath(fileDBPath string) (string, string) {
+func firstNonEmptyEnv(keys ...string) string {
+	for _, k := range keys {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func resolveLocalDBPath(fileDBPath string, allowEnv bool) (string, string) {
+	if allowEnv {
+		if p := strings.TrimSpace(os.Getenv("LOCAL_DB_PATH")); p != "" {
+			return expandHomePath(p), "LOCAL_DB_PATH env"
+		}
+	}
 	if p := strings.TrimSpace(fileDBPath); p != "" {
 		return expandHomePath(p), "config.json"
-	}
-	if p := strings.TrimSpace(os.Getenv("LOCAL_DB_PATH")); p != "" {
-		return expandHomePath(p), "LOCAL_DB_PATH env"
 	}
 	return resolveDefaultLocalDBPath(runtime.GOOS, os.Getenv("XDG_DATA_HOME"), userConfigDirOrEmpty(), userHomeDirOrEmpty(), fileExists)
 }
