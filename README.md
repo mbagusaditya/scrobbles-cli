@@ -35,7 +35,7 @@ curl -fsSL https://raw.githubusercontent.com/mbagusaditya/scrobbles-cli/main/scr
 Install a specific version:
 
 ```bash
-VERSION=v3.4.0 curl -fsSL https://raw.githubusercontent.com/mbagusaditya/scrobbles-cli/main/scripts/install.sh | sh
+VERSION=v3.4.0 curl -fsSL https://raw.githubusercontent.com/mbagusaditya/scrobbles-cli/main/scripts/install.sh| sh
 ```
 
 **Windows (PowerShell):**
@@ -44,7 +44,7 @@ VERSION=v3.4.0 curl -fsSL https://raw.githubusercontent.com/mbagusaditya/scrobbl
 irm https://raw.githubusercontent.com/mbagusaditya/scrobbles-cli/main/scripts/install.ps1 | iex
 ```
 
-Both installers download the latest pre-built archive from GitHub Releases, verify its SHA-256 checksum against `checksums.txt`, and place the binary into `~/.local/bin/scrobbles` (Linux/macOS) or `%LOCALAPPDATA%\Programs\scrobbles\scrobbles.exe` (Windows).
+Both installers download the latest pre-built archive from GitHub Releases, verify its SHA-256 checksum against `checksums.txt`, and place the binary into `~/.local/bin/scrobbles` (Linux/macOS) or `%LOCALAPPDATA%\Programs\scrobbles\scrobbles.exe` (Windows). You can inspect the installation scripts in the [`scripts` folder](https://github.com/mbagusaditya/scrobbles-cli/tree/main/scripts).
 
 Verify the installation:
 
@@ -104,11 +104,14 @@ scrobbles config source=ROCKSKY rocksky.identifier=yourname.bsky.social
 
 # Optional Last.fm credentials (metadata enrichment / legacy sync)
 scrobbles config lastfm.api_key=your_lastfm_api_key lastfm.username=your_lastfm_username
+
+# Optional Turso Cloud replication
+scrobbles config turso.url=libsql://your-database-name.turso.io turso.auth_token=your_turso_auth_token
 ```
 
 | JSON Key (`config.json`) | Environment Variable    | Description                                                                                                                                                                                                                                                                                      |
 | ------------------------ | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `source`                 | `SCROBBLE_SOURCE`       | Active provider: `LISTENBRAINZ` (default), `TEALFM`, `ROCKSKY`, or `LASTFM`.                                                                                                                                                                                                                     |
+| `source`                 | `SOURCE`                | Active provider: `LISTENBRAINZ` (default), `TEALFM`, `ROCKSKY`, or `LASTFM` (legacy fallback: `SCROBBLE_SOURCE`).                                                                                                                                                                                |
 | `listenbrainz.username`  | `LISTENBRAINZ_USERNAME` | ListenBrainz username whose listens will be synchronized.                                                                                                                                                                                                                                        |
 | `listenbrainz.token`     | `LISTENBRAINZ_TOKEN`    | Optional ListenBrainz user token for higher rate limits.                                                                                                                                                                                                                                         |
 | `tealfm.identifier`      | `TEALFM_IDENTIFIER`     | AT Protocol handle or `did:plc:...` for teal.fm.                                                                                                                                                                                                                                                 |
@@ -119,8 +122,8 @@ scrobbles config lastfm.api_key=your_lastfm_api_key lastfm.username=your_lastfm_
 | `lastfm.username`        | `LASTFM_USERNAME`       | Last.fm username (required when `source=LASTFM`).                                                                                                                                                                                                                                                |
 | `lastfm.shared_secret`   | `LASTFM_SHARED_SECRET`  | Optional Last.fm shared secret.                                                                                                                                                                                                                                                                  |
 | `db.path`                | `LOCAL_DB_PATH`         | Custom SQLite path (default: `~/.local/share/scrobbles/scrobbles.db` on Linux; `%APPDATA%\scrobbles\scrobbles.db` on Windows; `~/Library/Application Support/scrobbles/scrobbles.db` on macOS. Automatically falls back to `~/.local/share/scrobbles/scrobbles.db` if present on Windows/macOS). |
-| —                        | `DATABASE_URL`          | Turso Cloud URL (`libsql://...`), used only by `scrobbles db`.                                                                                                                                                                                                                                   |
-| —                        | `DATABASE_AUTH_TOKEN`   | Turso auth token, used only by `scrobbles db`.                                                                                                                                                                                                                                                   |
+| `turso.url`              | `TURSO_DATABASE_URL`    | Turso Cloud URL (`libsql://...`), used only by `scrobbles db` (legacy fallback: `DATABASE_URL`).                                                                                                                                                                                                 |
+| `turso.auth_token`       | `TURSO_AUTH_TOKEN`      | Turso auth token, used only by `scrobbles db` (legacy fallback: `DATABASE_AUTH_TOKEN`).                                                                                                                                                                                                          |
 
 ## Quick Start
 
