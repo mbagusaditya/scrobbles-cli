@@ -29,6 +29,7 @@ builds:
           - -X 'github.com/mbagusaditya/scrobbles-cli/cmd.Version={{.Tag}}'
           - -X 'github.com/mbagusaditya/scrobbles-cli/cmd.GitCommit={{.ShortCommit}}'
           - -X 'github.com/mbagusaditya/scrobbles-cli/cmd.BuildDate={{.Date}}'
+          - -X 'github.com/mbagusaditya/scrobbles-cli/internal/config.AppEnvironment=production'
 
 archives:
     - id: default

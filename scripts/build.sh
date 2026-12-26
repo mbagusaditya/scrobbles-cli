@@ -3,6 +3,7 @@ set -e
 
 APP_NAME="scrobbles"
 PKG="github.com/mbagusaditya/scrobbles-cli/cmd"
+CONFIG_PKG="github.com/mbagusaditya/scrobbles-cli/internal/config"
 INSTALL_DIR="$HOME/.local/bin"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/$APP_NAME"
 CONFIG_JSON="$CONFIG_DIR/config.json"
@@ -46,23 +47,31 @@ if os.path.exists(cfg_path):
     except Exception:
         pass
 
-if env_vars.get("SCROBBLE_SOURCE") and not os.path.exists(cfg_path):
-    data["source"] = env_vars["SCROBBLE_SOURCE"].upper()
+src = env_vars.get("SOURCE") or env_vars.get("SCROBBLE_SOURCE")
+if src and not os.path.exists(cfg_path):
+    data["source"] = src.upper()
 
 mapping = [
-    ("listenbrainz", "username", "LISTENBRAINZ_USERNAME"),
-    ("listenbrainz", "token", "LISTENBRAINZ_TOKEN"),
-    ("tealfm", "identifier", "TEALFM_IDENTIFIER"),
-    ("tealfm", "pds_url", "TEALFM_PDS_URL"),
-    ("rocksky", "identifier", "ROCKSKY_IDENTIFIER"),
-    ("rocksky", "pds_url", "ROCKSKY_PDS_URL"),
-    ("lastfm", "username", "LASTFM_USERNAME"),
-    ("lastfm", "api_key", "LASTFM_API_KEY"),
-    ("lastfm", "shared_secret", "LASTFM_SHARED_SECRET"),
+    ("listenbrainz", "username", ("LISTENBRAINZ_USERNAME",)),
+    ("listenbrainz", "token", ("LISTENBRAINZ_TOKEN",)),
+    ("tealfm", "identifier", ("TEALFM_IDENTIFIER",)),
+    ("tealfm", "pds_url", ("TEALFM_PDS_URL",)),
+    ("rocksky", "identifier", ("ROCKSKY_IDENTIFIER",)),
+    ("rocksky", "pds_url", ("ROCKSKY_PDS_URL",)),
+    ("lastfm", "username", ("LASTFM_USERNAME",)),
+    ("lastfm", "api_key", ("LASTFM_API_KEY",)),
+    ("lastfm", "shared_secret", ("LASTFM_SHARED_SECRET",)),
+    ("db", "path", ("LOCAL_DB_PATH",)),
+    ("turso", "url", ("TURSO_DATABASE_URL", "DATABASE_URL")),
+    ("turso", "auth_token", ("TURSO_AUTH_TOKEN", "DATABASE_AUTH_TOKEN")),
 ]
 
-for section, field, env_key in mapping:
-    val = env_vars.get(env_key, "")
+for section, field, env_keys in mapping:
+    val = ""
+    for ek in env_keys:
+        if env_vars.get(ek):
+            val = env_vars[ek]
+            break
     if val:
         data.setdefault(section, {})[field] = val
 
@@ -101,7 +110,7 @@ else
 fi
 
 echo "==> 2. Gathering git metadata & compiling..."
-VERSION=$(git describe --tags --always 2>/dev/null || echo "v2.1.0-dev")
+VERSION=$(git describe --tags --always 2>/dev/null || echo "dev")
 COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "none")
 BUILD_DATE=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
 
@@ -111,7 +120,8 @@ go build -ldflags=" \
   -s -w \
   -X '${PKG}.Version=${VERSION}' \
   -X '${PKG}.GitCommit=${COMMIT}' \
-  -X '${PKG}.BuildDate=${BUILD_DATE}'" \
+  -X '${PKG}.BuildDate=${BUILD_DATE}' \
+  -X '${CONFIG_PKG}.AppEnvironment=production'" \
   -o "$INSTALL_DIR/$APP_NAME" main.go
 
 echo "Binary built successfully at: $INSTALL_DIR/$APP_NAME"
